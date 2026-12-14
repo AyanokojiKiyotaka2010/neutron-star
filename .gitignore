@@ -1,0 +1,20 @@
+__pycache__/
+*.egg-info/
+.venv/
+build/
+.env
+# data and hidden evaluation: never commit
+data/raw/*
+data/processed/*
+data/eval_hidden/*
+!data/**/.gitkeep
+# weights and run outputs
+models/*
+runs/*
+!models/.gitkeep
+!runs/.gitkeep
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.onnx

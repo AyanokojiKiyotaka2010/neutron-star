@@ -1,0 +1,8 @@
+{
+  "seed": 42,
+  "limits": {
+    "max_parameters": 500000000,
+    "max_disk_bytes": 350000000,
+    "max_ram_bytes": 1610612736
+  }
+}

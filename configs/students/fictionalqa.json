@@ -1,0 +1,7 @@
+{
+  "name": "fictionalqa",
+  "base_model": null,
+  "raw_dir": "data/raw/fictionalqa",
+  "processed_dir": "data/processed/fictionalqa",
+  "output_dir": "models/fictionalqa"
+}

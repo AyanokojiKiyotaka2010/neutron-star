@@ -1,0 +1,6 @@
+# Needed from Phase 2. Pinned, not yet install-tested. Install the torch build matching your GPU/CPU.
+torch==2.6.0
+transformers==4.51.3
+peft==0.15.2
+accelerate==1.6.0
+datasets==3.5.0

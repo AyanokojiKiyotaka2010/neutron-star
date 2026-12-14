@@ -1,0 +1,7 @@
+{
+  "name": "genesis",
+  "base_model": null,
+  "raw_dir": "data/raw/genesis",
+  "processed_dir": "data/processed/genesis",
+  "output_dir": "models/genesis"
+}
