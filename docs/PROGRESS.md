@@ -23,4 +23,17 @@ Remaining before Phase 1 is closed:
 
 Not verified: download script, parquet loading, real dataset contents.
 
-## Next: Phase 2, evaluation and base-model baseline
+## Phase 2: evaluation and baseline (2026-12-14): tooling complete, baseline NOT yet measured
+
+Built: rule-based scorer with review flags, llama-server engine, GGUF parameter count, footprint checks,
+`evaluate` command. Provisional base model: SmolLM2-360M (about 362M parameters). Third-party GGUF listings
+show about 271 MB at Q4_K_M (fits) and 386 MB at Q8_0 (too big). RAM is unmeasured.
+
+Remaining before Phase 2 is closed:
+- [ ] Convert and quantize the untouched model (docs/evaluation.md)
+- [ ] Evaluate it on the three dev sets; commit results/
+- [ ] Hand-check flagged answers; confirm or change the architecture
+
+Not verified: real llama-server, real model files, Windows/macOS memory measurement.
+
+## Next: Phase 3, fine-tuning baseline

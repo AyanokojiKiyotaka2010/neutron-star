@@ -1,6 +1,6 @@
 {
   "name": "repliqa",
-  "base_model": null,
+  "base_model": "HuggingFaceTB/SmolLM2-360M",
   "raw_dir": "data/raw/repliqa",
   "processed_dir": "data/processed/repliqa",
   "output_dir": "models/repliqa"

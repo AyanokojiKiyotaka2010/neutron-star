@@ -18,6 +18,8 @@ Setup needs internet once (build tools). ML packages (`requirements/ml.txt`) are
 
 Data pipeline: [docs/data.md](docs/data.md).
 
+Evaluation: [docs/evaluation.md](docs/evaluation.md).
+
 ## Layout
 
 `configs/` settings · `src/neutronstar/` code · `tests/` tests · `data/`, `models/`, `runs/` local only, never committed.

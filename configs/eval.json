@@ -1,0 +1,6 @@
+{
+  "prompt": "Answer the question briefly. If you do not know, answer UNKNOWN.\nQuestion: {question}\nAnswer:",
+  "max_tokens": 48,
+  "context_tokens": 2048,
+  "threads": 4
+}
