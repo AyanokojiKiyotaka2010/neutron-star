@@ -16,6 +16,8 @@ python -m neutronstar env        # writes docs/environment.json
 
 Setup needs internet once (build tools). ML packages (`requirements/ml.txt`) are not needed until Phase 2.
 
+Data pipeline: [docs/data.md](docs/data.md).
+
 ## Layout
 
 `configs/` settings · `src/neutronstar/` code · `tests/` tests · `data/`, `models/`, `runs/` local only, never committed.

@@ -1,0 +1,9 @@
+{
+  "dev_fraction": 0.1,
+  "unanswerable_values": [],
+  "documents": {"file": "fictions.jsonl",
+    "fields": {"doc_id": "fiction_id", "text": "fiction", "group": "event_id", "style": "style"}},
+  "questions": {"file": "fict_qa.jsonl",
+    "fields": {"question_id": "question_id", "doc_id": "fiction_id", "question": "question",
+               "answer": "natural_answer", "fact_id": "duplicate_root"}}
+}

@@ -1,0 +1,6 @@
+{
+  "dev_fraction": 0.1,
+  "unanswerable_values": [],
+  "documents": {"file": null, "fields": {"doc_id": null, "text": null}},
+  "questions": {"file": null, "fields": {"question_id": null, "doc_id": null, "question": null, "answer": null}}
+}
