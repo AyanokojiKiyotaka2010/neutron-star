@@ -36,4 +36,14 @@ Remaining before Phase 2 is closed:
 
 Not verified: real llama-server, real model files, Windows/macOS memory measurement.
 
-## Next: Phase 3, fine-tuning baseline
+## Phase 3: fine-tuning baseline (2026-12-14): code written, training NEVER run
+
+Built: example preparation, full/LoRA training loop, checkpoints, exact resume, overfit check, model export,
+compare command. No student has been trained. Phases 0-3 are still to be run on real hardware, in order.
+
+Remaining before Phase 3 is closed:
+- [ ] Unit tests pass with torch installed (they exercise the real loop on a tiny random model)
+- [ ] Overfit check, then full vs LoRA on FictionalQA; then RepLiQA and Genesis
+- [ ] Evaluate all three against base; fix the training budget for Phase 5
+
+## Next: Phase 4, teacher supervision

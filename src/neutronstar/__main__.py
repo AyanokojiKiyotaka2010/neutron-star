@@ -1,11 +1,11 @@
-"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate}. Run from the repository root."""
+"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate,train,compare}. Run from the repository root."""
 import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
-from . import data, evaluate
+from . import compare, data, evaluate, train
 from .engine import EngineError
 from .config import STUDENTS, ConfigError, load_config
 from .env_check import collect
@@ -35,12 +35,17 @@ def run_data(root, config, command, target) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="neutronstar")
-    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate"])
-    parser.add_argument("target", nargs="?", help="inspect: a data file; build/verify/evaluate: a dataset name")
+    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate", "train", "compare"])
+    parser.add_argument("target", nargs="?", help="inspect: a data file; other commands: a dataset name")
     parser.add_argument("--model", help="evaluate: GGUF file")
     parser.add_argument("--server", help="evaluate: path to llama-server")
     parser.add_argument("--label", help="evaluate: short run name, e.g. base-360m-q4")
     parser.add_argument("--limit", type=int, help="evaluate: deterministic sample size")
+    parser.add_argument("--method", choices=["full", "lora"], help="train: override the config")
+    parser.add_argument("--base", help="train: local base model folder")
+    parser.add_argument("--resume", action="store_true", help="train: continue from the checkpoint")
+    parser.add_argument("--stop-after", type=int, help="train: stop early to test resume")
+    parser.add_argument("--overfit", action="store_true", help="train: memorise 8 answers as a sanity check")
     args = parser.parse_args()
     root = Path.cwd()
     if args.command == "inspect":
@@ -78,6 +83,24 @@ def main() -> int:
         print(json.dumps({k: result[k] for k in ("accuracy", "n", "needs_review", "by_category",
                           "tokens_per_second", "footprint")}, indent=2))
         return 0
+    if args.command == "compare":
+        if not args.target:
+            parser.error("compare needs a dataset")
+        print(compare.table(root, args.target))
+        return 0
+    if args.command == "train":
+        if not (args.target and args.label):
+            parser.error("train needs a dataset and --label")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.label):
+            parser.error("--label may use letters, digits, dot, dash and underscore")
+        try:
+            result = train.run(root, config, args.target, args.label, args.method, args.base,
+                               args.resume, args.stop_after, args.overfit)
+        except (ValueError, OSError, KeyError, RuntimeError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0 if result.get("passed", True) else 1
     report = collect(root)
     text = json.dumps(report, indent=2)
     (root / "docs" / "environment.json").write_text(text + "\n", encoding="utf-8")
