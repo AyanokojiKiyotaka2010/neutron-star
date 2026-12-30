@@ -1,7 +1,7 @@
 # Neutron Star
 
 Three independent small language models that answer from learned knowledge, offline.
-Status and next steps: [docs/PROGRESS.md](docs/PROGRESS.md).
+Status and next steps: [docs/PROGRESS.md](docs/PROGRESS.md). Start here: [docs/quickstart.md](docs/quickstart.md).
 
 ## Setup (Python 3.10–3.12, run from the repository root)
 

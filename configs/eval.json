@@ -1,6 +1,12 @@
 {
   "prompt": "Answer the question briefly. If you do not know, answer UNKNOWN.\nQuestion: {question}\nAnswer:",
-  "max_tokens": 48,
-  "context_tokens": 2048,
+  "prompt_variants": [
+    "Question: {question}\nAnswer:",
+    "{question}\nAnswer:",
+    "Q: {question}\nA:",
+    "Answer with only the value, or UNKNOWN if the answer is not known.\n\n{question}\n\nAnswer:"
+  ],
+  "max_tokens": 64,
+  "context_tokens": 1024,
   "threads": 4
 }

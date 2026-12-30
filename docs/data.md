@@ -8,6 +8,20 @@
 The FictionalQA and RepLiQA mappings follow the public dataset cards. Genesis is deliberately unset.
 Outputs in `data/processed/<dataset>/`: documents, train, dev, report.json, manifest.json (checksums and version).
 
+## The Elsewhere Atlas (`atlas`)
+
+`corpus` (90,111 passages) is the training knowledge; `practice` (500 questions with accepted answers) is
+evaluation only, never training. It has no training questions: those are built in the next phase from the passages.
+Put `corpus.jsonl` and `practice.jsonl` in `data/raw/atlas/` (or run `scripts/download_public.py`).
+RepLiQA: use the `repliqa_0` split only; note any earlier use of other splits in your report.
+
+## Guards
+
+- The 18 example questions printed in the brief are in `configs/blocklist.json`. A training question that matches one
+  stops the build; teacher questions that match are rejected.
+- Official validation questions that overlap training questions stop the build.
+- `accepted` lists (alternative correct answers) are kept per question and used by the scorer.
+
 ## Split rule
 
 All documents stay in training (they are the knowledge). Only question wordings are held out. Questions

@@ -3,8 +3,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-STUDENTS = ("fictionalqa", "repliqa", "genesis")
-LIMIT_KEYS = ("max_parameters", "max_disk_bytes", "max_ram_bytes")
+STUDENTS = ("fictionalqa", "repliqa", "atlas")
+LIMIT_KEYS = ("max_parameters", "max_disk_bytes", "max_ram_bytes", "max_seconds_per_question")
 PATH_KEYS = ("raw_dir", "processed_dir", "output_dir")
 
 

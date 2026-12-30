@@ -14,7 +14,7 @@ separate conversion environment from docs/evaluation.md, for example `../convert
 ```bash
 python -m neutronstar quantize fictionalqa --label base --model-dir models/base/360m
 python -m neutronstar compress fictionalqa --label base --limit 200
-python -m neutronstar deploy fictionalqa --label base --stage select
+python -m neutronstar deploy fictionalqa --label base --stage select   # picks by mean reward
 python -m neutronstar deploy fictionalqa --label base --stage check
 ```
 
@@ -34,7 +34,8 @@ Repeat with the fine-tuned and distilled model folders (`models/<dataset>/<label
 
 ## How to read the numbers
 
-- Size budget: 350,000,000 bytes at 500M parameters allows about 5.6 bits per parameter.
+- Size budget: 600,000,000 bytes at 500M parameters allows about 9.6 bits per parameter, so 8-bit (Q8_0) fits.
+  Limits: 600 MB file, 1,792 MiB peak RAM, 30 s per question (Week 2 brief).
 - Peak RAM is the whole server process, including the memory-mapped model. It is exact on Linux and Windows. On macOS
   it is only sampled, so a model is never marked compliant there.
 - Speed depends on the CPU and thread count (`configs/eval.json`). The organizers' hardware is unknown, so treat

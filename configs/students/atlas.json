@@ -1,0 +1,8 @@
+{
+  "name": "atlas",
+  "base_model": "HuggingFaceTB/SmolLM2-360M",
+  "base_revision": null,
+  "raw_dir": "data/raw/atlas",
+  "processed_dir": "data/processed/atlas",
+  "output_dir": "models/atlas"
+}

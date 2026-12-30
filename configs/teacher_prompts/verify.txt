@@ -6,7 +6,8 @@ For each numbered item give one verdict:
 - "contradicted": the text says something different.
 Special cases:
 - An item of type unknown has the answer UNKNOWN. Reply "not_in_text" if the text really lacks the answer, otherwise "supported".
-- An item of type false_premise asks a question built on a false assumption. Reply "supported" only if the text shows the assumption is false and the proposed answer states what the text says.
+- An item of type false_premise asks a question built on a false assumption. Reply "supported" only if the text shows the assumption is false and the proposed answer is the correct value from the text.
+- An item of type reverse_recall or two_hop is "supported" only if the text really links the facts as the answer requires.
 
 TEXT:
 {document}

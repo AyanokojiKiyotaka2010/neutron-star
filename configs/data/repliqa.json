@@ -1,8 +1,32 @@
 {
   "dev_fraction": 0.1,
-  "unanswerable_values": ["UNANSWERABLE"],
-  "documents": {"file": "repliqa_0.jsonl",
-    "fields": {"doc_id": "document_id", "text": "document_extracted", "group": "document_topic"}},
-  "questions": {"file": "repliqa_0.jsonl",
-    "fields": {"question_id": "question_id", "doc_id": "document_id", "question": "question", "answer": "answer"}}
+  "unanswerable_values": [
+    "UNANSWERABLE"
+  ],
+  "documents": {
+    "file": "repliqa_0.jsonl",
+    "fields": {
+      "doc_id": "document_id",
+      "text": "document_extracted",
+      "group": "document_topic"
+    }
+  },
+  "questions": {
+    "file": "repliqa_0.jsonl",
+    "fields": {
+      "question_id": "question_id",
+      "doc_id": "document_id",
+      "question": "question",
+      "answer": "answer"
+    }
+  },
+  "validation": {
+    "file": null,
+    "fields": {
+      "question_id": null,
+      "question": null,
+      "answer": null,
+      "accepted": null
+    }
+  }
 }

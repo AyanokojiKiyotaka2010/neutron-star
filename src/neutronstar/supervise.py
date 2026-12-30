@@ -18,11 +18,15 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from .data import CATEGORIES, UNKNOWN, key, normalize
+from . import ledger
+from .corpus import CorpusIndex
+from .data import CATEGORIES, UNKNOWN, key, load_blocklist, normalize
+from .data import QuestionIndex as DevIndex
 from .scoring import ABSTAIN, dates, numbers
 from .train import load_data
 
 BANNED = re.compile(r"\b(the|this|that) (text|document|passage|article|report|story|excerpt)\b|according to the", re.I)
+HOSTING = ("local", "colab", "kaggle", "organizer_provided")
 SOFT = "ungrounded_number"  # may still be accepted if the verifier supports it
 SETTING_KEYS = ("context", "max_context_words", "plan", "verify", "workers", "abort_after", "audit_sample")
 AUDIT_GATE = (30, 0.9)  # working assumption: at least 30 audited and 90% judged ok
@@ -60,6 +64,16 @@ def load_teacher(root: Path):
     cfg = json.loads((root / "configs" / "teacher.json").read_text(encoding="utf-8"))
     if not cfg.get("base_url") or not cfg.get("model"):
         raise TeacherError("teacher not configured: set base_url and model in configs/teacher.json")
+    declaration = cfg.get("declaration") or {}
+    missing = [k for k in ("checkpoint", "hosting", "method") if not declaration.get(k)]
+    if missing:
+        raise TeacherError(f"declare the teacher in configs/teacher.json (declaration): missing {missing}")
+    if declaration["hosting"] not in HOSTING:
+        raise TeacherError(f"declaration.hosting must be one of {HOSTING}")
+    host = urllib.parse.urlparse(cfg["base_url"]).hostname
+    if host not in ("localhost", "127.0.0.1", "::1") and declaration["hosting"] != "organizer_provided":
+        raise TeacherError("the teacher must run on this machine or notebook (localhost). "
+                           "Private hosted APIs are prohibited by the Week 2 rules")
     return cfg
 
 
@@ -77,6 +91,10 @@ class Teacher:
             else urllib.request.build_opener()
 
     def ask(self, prompt):
+        return self.ask_with_usage(prompt)[0]
+
+    def ask_with_usage(self, prompt):
+        """(reply text, token usage reported by the server or {})."""
         body = json.dumps({"model": self.model, "temperature": self.temperature, "max_tokens": self.max_tokens,
                            "messages": [{"role": "user", "content": prompt}]}).encode()
         headers = {"Content-Type": "application/json"}
@@ -86,7 +104,8 @@ class Teacher:
         for attempt in range(self.retries + 1):
             try:
                 with self.opener.open(urllib.request.Request(self.url, body, headers), timeout=self.timeout) as r:
-                    return json.load(r)["choices"][0]["message"]["content"] or ""
+                    reply = json.load(r)
+                return reply["choices"][0]["message"]["content"] or "", reply.get("usage") or {}
             except urllib.error.HTTPError as e:
                 if e.code not in (429, 500, 502, 503, 504):
                     raise TeacherError(f"teacher rejected the request: HTTP {e.code}") from None
@@ -161,11 +180,11 @@ def precheck(cand, text, settings):
         return "not_self_contained", False
     if cat == "unknown":
         return (None, False) if key(answer) == "unknown" else ("bad_answer", False)
-    if ABSTAIN.match(answer) or len(answer.split()) > (40 if cat == "false_premise" else 25):
+    if ABSTAIN.match(answer) or len(answer.split()) > 25:
         return "bad_answer", False
     if not evidence or any(find_span(text, e) is None for e in evidence):
         return "evidence_not_in_text", False
-    if cat in ("multi_fact", "long_document") and len(evidence) < 2:
+    if cat in ("multi_fact", "long_document", "two_hop") and len(evidence) < 2:
         return "too_little_evidence", False
     if cat == "date":
         found = dates(answer)
@@ -187,7 +206,26 @@ def _verify_prompt(template, text, items):
     return template.replace("{document}", text).replace("{items}", "\n".join(lines))
 
 
+def _passages(hits, texts, budget):
+    parts, words = [], 0
+    for doc_id in hits:
+        n = len(texts[doc_id].split())
+        if parts and words + n > budget:
+            break
+        parts.append(f"[{doc_id}] {texts[doc_id]}")
+        words += n
+    return "\n\n".join(parts)
+
+
 def generate(root: Path, config, dataset, limit=None, teacher=None):
+    """Stage 1. Recorded in the research log with the teacher tokens used."""
+    with ledger.track(root, "supervise", dataset, f"teacher-{dataset}") as run:
+        result = _generate(root, config, dataset, limit, teacher)
+        run.update(teacher_tokens=result["teacher_tokens"], contexts_generated=result["generated_now"])
+        return result
+
+
+def _generate(root, config, dataset, limit, teacher):
     settings, folder = load_settings(root, dataset), root / "runs" / "supervision" / dataset
     records, version = load_data(root / config.students[dataset]["processed_dir"])
     teacher = teacher or Teacher(load_teacher(root))
@@ -200,7 +238,9 @@ def generate(root: Path, config, dataset, limit=None, teacher=None):
     log = folder / "generations.jsonl"
     done = {cid: r for cid, r in load_records(log).items() if r["status"] == "ok"}
     prompts = {c["context_id"]: gen.replace("{plan}", plan).replace("{document}", c["text"]) for c in contexts}
-    fingerprint = {"template_sha": sha(gen), "verify_sha": sha(ver), "verify": settings["verify"]}
+    fingerprint = {"template_sha": sha(gen), "verify_sha": sha(ver), "verify": settings["verify"], "corpus_check": True}
+    index = CorpusIndex(records["documents"]) if settings["verify"] else None
+    texts = {d["doc_id"]: d["text"] for d in records["documents"]}
     todo = [c for c in contexts if not (c["context_id"] in done and all(
         done[c["context_id"]].get(k) == v for k, v in fingerprint.items())
         and done[c["context_id"]]["prompt_sha"] == sha(prompts[c["context_id"]]))]
@@ -210,8 +250,16 @@ def generate(root: Path, config, dataset, limit=None, teacher=None):
         record = {"context_id": ctx["context_id"], "prompt_sha": sha(prompts[ctx["context_id"]]), **fingerprint,
                   "teacher": teacher.model, "temperature": teacher.temperature, "status": "ok"}
         started = time.time()
+        tokens = record["teacher_tokens"] = {"prompt": 0, "completion": 0}
+
+        def ask(prompt):
+            text, usage = teacher.ask_with_usage(prompt)
+            tokens["prompt"] += int(usage.get("prompt_tokens") or 0)
+            tokens["completion"] += int(usage.get("completion_tokens") or 0)
+            return text
+
         try:
-            record["response"] = teacher.ask(prompts[ctx["context_id"]])
+            record["response"] = ask(prompts[ctx["context_id"]])
             candidates = extract_json(record["response"], "[")
             if not isinstance(candidates, list):
                 record["status"] = "parse_failed"
@@ -219,10 +267,25 @@ def generate(root: Path, config, dataset, limit=None, teacher=None):
                 items = [(i, c) for i, c in enumerate(candidates)
                          if precheck(c, ctx["text"], settings)[0] in (None, SOFT)]
                 if items:
-                    record["verify_response"] = teacher.ask(_verify_prompt(ver, ctx["text"], items))
+                    record["verify_response"] = ask(_verify_prompt(ver, ctx["text"], items))
                     verdicts = (extract_json(record["verify_response"], "{") or {}).get("verdicts")
                     if isinstance(verdicts, list) and len(verdicts) == len(items):
                         record["verdicts"] = {str(i): str(v) for (i, _), v in zip(items, verdicts)}
+                    else:
+                        record["status"] = "verify_failed"
+                # UNKNOWN must hold for the WHOLE corpus, not just this text: search it and ask again
+                record["corpus_verdicts"], record["corpus_sources"] = {}, {}
+                for i, c in items:
+                    if record["status"] != "ok":
+                        break
+                    if str(c.get("category", "")).strip().lower() != "unknown" or \
+                            record.get("verdicts", {}).get(str(i)) != "not_in_text":
+                        continue
+                    hits = [d for d, _ in index.search(str(c.get("question", "")), 5)]
+                    reply = ask(_verify_prompt(ver, _passages(hits, texts, 2500), [(i, c)]))
+                    verdict = (extract_json(reply, "{") or {}).get("verdicts")
+                    if isinstance(verdict, list) and len(verdict) == 1:
+                        record["corpus_verdicts"][str(i)], record["corpus_sources"][str(i)] = str(verdict[0]), hits
                     else:
                         record["status"] = "verify_failed"
         except TeacherError as e:
@@ -231,11 +294,14 @@ def generate(root: Path, config, dataset, limit=None, teacher=None):
         return record
 
     lock, streak, counts = threading.Lock(), 0, Counter()
+    used = {"prompt": 0, "completion": 0}
     with ThreadPoolExecutor(settings["workers"]) as pool:
         futures = [pool.submit(work, c) for c in todo]
         for n, future in enumerate(as_completed(futures), 1):
             record = future.result()
             counts[record["status"]] += 1
+            for kind in used:
+                used[kind] += record["teacher_tokens"][kind]
             streak = streak + 1 if record["status"] == "request_failed" else 0
             with lock, log.open("a", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -245,7 +311,8 @@ def generate(root: Path, config, dataset, limit=None, teacher=None):
                 pool.shutdown(wait=True, cancel_futures=True)
                 raise TeacherError(f"stopped after {streak} failed requests in a row; "
                                    "progress is saved, fix the teacher and run again")
-    return {"contexts": len(contexts), "generated_now": len(todo), "statuses": dict(counts), "dataset_version": version}
+    return {"contexts": len(contexts), "generated_now": len(todo), "statuses": dict(counts),
+            "dataset_version": version, "teacher_tokens": used}
 
 
 def load_records(path: Path):
@@ -256,31 +323,6 @@ def load_records(path: Path):
                 record = json.loads(line)
                 latest[record["context_id"]] = record
     return latest
-
-
-class DevIndex:
-    """Finds generated questions that repeat a development question (same or nearly same wording)."""
-
-    def __init__(self, dev):
-        self.sets = [set(key(q["question"]).split()) for q in dev]
-        self.exact = {key(q["question"]) for q in dev}
-        self.post = {}
-        for i, tokens in enumerate(self.sets):
-            for t in tokens:
-                self.post.setdefault(t, []).append(i)
-
-    def overlaps(self, question, threshold=0.8):
-        k = key(question)
-        if k in self.exact:
-            return True
-        tokens = set(k.split())
-        hits = Counter(i for t in tokens if len(self.post.get(t, ())) <= 300 for i in self.post.get(t, ()))
-        for i, n in hits.items():
-            if n >= 0.5 * len(tokens):
-                inter = len(tokens & self.sets[i])
-                if inter / (len(tokens) + len(self.sets[i]) - inter) >= threshold:
-                    return True
-        return False
 
 
 def _lines(items):
@@ -309,7 +351,10 @@ def build(root: Path, config, dataset):
     if not latest:
         raise ValueError("no teacher output yet: run --stage generate first")
     train_keys = {key(q["question"]) for q in records["train"]}
-    dev = DevIndex(records["dev"])
+    validation_file = folder / "validation.jsonl"
+    validation = [json.loads(l) for l in validation_file.read_text(encoding="utf-8").split("\n") if l] \
+        if validation_file.is_file() else []
+    dev = DevIndex(list(records["dev"]) + validation + load_blocklist(root))  # never teach these wordings
     accepted, rejected, seen = [], [], set()
     context_status, generated, teachers = Counter(), Counter(), set()
     for cid in sorted(latest):
@@ -331,6 +376,9 @@ def build(root: Path, config, dataset):
                 problem = "not_verified" if verdict is None else None if verdict == wanted else "verifier_rejected"
             elif problem and soft:
                 problem = "unverifiable_number"
+            if problem is None and settings["verify"] and category == "unknown":
+                corpus = record.get("corpus_verdicts", {}).get(str(i))
+                problem = "not_verified" if corpus is None else None if corpus == "not_in_text" else "answer_in_corpus"
             if problem is None:
                 question = normalize(str(cand["question"]))
                 if key(question) in train_keys:
@@ -347,6 +395,9 @@ def build(root: Path, config, dataset):
             answer = UNKNOWN if category == "unknown" else normalize(str(cand["answer"]))
             accepted.append({"question_id": f"t-{cid}-{i}", "doc_id": ctx["doc_ids"][0], "question": question,
                              "answer": answer, "category": category, "fact_id": f"t:{cid}:{i}",
+                             "source_ids": ctx["doc_ids"],
+                             **({"checked_against": record["corpus_sources"][str(i)]}
+                                if category == "unknown" and record.get("corpus_sources", {}).get(str(i)) else {}),
                              "evidence": [normalize(e) for e in str(cand.get("evidence") or "").split("||") if e.strip()]})
     out = folder / "supervision"
     out.mkdir(exist_ok=True)
@@ -368,6 +419,9 @@ def build(root: Path, config, dataset):
         "dataset": dataset, "dataset_version": version, "teacher_models": sorted(teachers),
         "template_sha": sorted({r.get("template_sha") for r in latest.values()}),
         "settings": settings, "contexts": dict(context_status),
+        "teacher_tokens": {k: sum((r.get("teacher_tokens") or {}).get(k, 0) for r in latest.values())
+                           for k in ("prompt", "completion")},
+        "teacher_declaration": json.loads((root / "configs" / "teacher.json").read_text(encoding="utf-8")).get("declaration"),
         "candidates": n_generated, "accepted": len(accepted),
         "rejection_rate": round(1 - len(accepted) / n_generated, 4) if n_generated else None,
         "rejected_by_reason": dict(Counter(r["reason"] for r in rejected)),

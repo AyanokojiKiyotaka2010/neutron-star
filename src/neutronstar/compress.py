@@ -104,7 +104,7 @@ def quantize(root: Path, dataset, label, model_dir: Path, convert, quantizer, le
 
 
 def _comparable(summaries):
-    keys = {(s["n"], s["dataset_version"], s["settings"]["prompt"]) for s in summaries}
+    keys = {(s["n"], s["dataset_version"], s.get("prompt_used", s["settings"]["prompt"])) for s in summaries}
     if len(keys) > 1:
         raise ValueError("levels were evaluated on different samples or prompts; rerun with --again and one --limit")
 
@@ -142,12 +142,12 @@ def report(root: Path, config, dataset, label, command, levels=None, limit=None,
             "size_bytes": foot["disk_bytes"], "size_mb": round(foot["disk_bytes"] / 1e6, 1),
             "bits_per_weight": round(foot["disk_bytes"] * 8 / foot["parameters"], 2),
             "peak_ram_mb": round(foot["peak_ram_bytes"] / 2 ** 20, 1), "memory_method": foot["memory_method"],
-            "accuracy": s["accuracy"], "retention_vs_f16": retention(s["accuracy"], ref["accuracy"]) if ref else None,
+            "accuracy": s["accuracy"], "mean_reward": s["mean_reward"], "retention_vs_f16": retention(s["accuracy"], ref["accuracy"]) if ref else None,
             "category_accuracy": {c: v["accuracy"] for c, v in s["by_category"].items()},
             "category_retention": {c: retention(v["accuracy"], ref["by_category"][c]["accuracy"])
                                    for c, v in s["by_category"].items() if ref and c in ref["by_category"]},
             "tokens_per_second": s["tokens_per_second"], "ttft_ms": s.get("ttft_ms_median"),
-            "median_seconds": s["median_seconds"], "p95_seconds": s.get("p95_seconds"),
+            "median_seconds": s["median_seconds"], "p95_seconds": s.get("p95_seconds"), "max_seconds": s.get("max_seconds"),
             "compliant": foot["compliant"], "checks": foot["within_limits"], "offline": foot.get("offline")})
     result = {"dataset": dataset, "label": label, "n": summaries[0]["n"], "limit": limit,
               "dataset_version": summaries[0]["dataset_version"], "threads": summaries[0]["settings"]["threads"],
@@ -155,8 +155,8 @@ def report(root: Path, config, dataset, label, command, levels=None, limit=None,
     target = root / "results" / "compression"
     target.mkdir(parents=True, exist_ok=True)
     (target / f"{dataset}-{label}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    columns = ["level", "size_mb", "bits_per_weight", "peak_ram_mb", "accuracy", "retention_vs_f16",
-               "tokens_per_second", "ttft_ms", "median_seconds", "p95_seconds", "compliant"]
+    columns = ["level", "size_mb", "bits_per_weight", "peak_ram_mb", "accuracy", "mean_reward", "retention_vs_f16",
+               "tokens_per_second", "ttft_ms", "median_seconds", "p95_seconds", "max_seconds", "compliant"]
     with (target / f"{dataset}-{label}.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(columns)
@@ -165,10 +165,10 @@ def report(root: Path, config, dataset, label, command, levels=None, limit=None,
 
 
 def table(result):
-    lines = [f"{'level':8} {'MB':>7} {'bits':>5} {'RAM MB':>7} {'acc':>6} {'kept':>6} {'tok/s':>6} {'ttft ms':>8}  ok"]
+    lines = [f"{'level':8} {'MB':>7} {'bits':>5} {'RAM MB':>7} {'acc':>6} {'reward':>7} {'kept':>6} {'tok/s':>6} {'ttft ms':>8}  ok"]
     for e in result["levels"]:
         lines.append(f"{e['level']:8} {e['size_mb']:7.1f} {e['bits_per_weight']:5.2f} {e['peak_ram_mb']:7.0f} "
-                     f"{e['accuracy']:6.3f} {e['retention_vs_f16'] if e['retention_vs_f16'] is not None else float('nan'):6.3f} "
+                     f"{e['accuracy']:6.3f} {e['mean_reward']:7.3f} {e['retention_vs_f16'] if e['retention_vs_f16'] is not None else float('nan'):6.3f} "
                      f"{e['tokens_per_second'] or 0:6.1f} {e['ttft_ms'] or 0:8.0f}  {e['compliant']}")
     return "\n".join(lines) + f"\n(n={result['n']} questions, {result['threads']} threads; {result['note']})"
 
@@ -184,7 +184,7 @@ def select(root: Path, config, dataset, label):
         reasons = "; ".join(f"{e['level']}: failed {[k for k, v in e['checks'].items() if not v]}" for e in result["levels"])
         raise ValueError(f"no level meets all limits ({reasons}). Nothing was packaged. "
                          "Use a smaller model, a lower level, or check the RAM method on this OS.")
-    best = sorted(ok, key=lambda e: (-e["accuracy"], e["size_bytes"]))[0]
+    best = sorted(ok, key=lambda e: (-e["mean_reward"], -e["accuracy"], e["size_bytes"]))[0]
     summary = json.loads((root / "results" / best["run_label"] / f"{dataset}.json").read_text(encoding="utf-8"))
     source = root / best["model_path"]
     target = root / "models" / "deploy" / dataset
@@ -199,11 +199,11 @@ def select(root: Path, config, dataset, label):
         "sha256": sha, "size_bytes": foot["disk_bytes"], "parameters": info["parameters"],
         "architecture": info["architecture"], "name": info["name"], "peak_ram_bytes": foot["peak_ram_bytes"],
         "memory_method": foot["memory_method"], "accuracy": summary["accuracy"], "questions_evaluated": summary["n"],
-        "by_category": summary["by_category"], "dataset_version": summary["dataset_version"],
+        "mean_reward": summary["mean_reward"], "by_category": summary["by_category"], "dataset_version": summary["dataset_version"],
         "tokens_per_second": summary["tokens_per_second"], "ttft_ms": summary.get("ttft_ms_median"),
-        "median_seconds": summary["median_seconds"], "limits": config.limits, "checks": foot["within_limits"],
+        "median_seconds": summary["median_seconds"], "max_seconds": summary.get("max_seconds"), "limits": config.limits, "checks": foot["within_limits"],
         "compliant": foot["compliant"], "offline_check": foot.get("offline"),
-        "server_version": summary["server_version"], "prompt": summary["settings"]["prompt"],
+        "server_version": summary["server_version"], "prompt": summary.get("prompt_used", summary["settings"]["prompt"]),
         "generation": {"max_tokens": summary["settings"]["max_tokens"], "temperature": 0,
                        "context_tokens": summary["settings"]["context_tokens"], "threads": summary["settings"]["threads"]},
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds")}

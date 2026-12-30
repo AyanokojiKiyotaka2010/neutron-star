@@ -51,20 +51,20 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(0 < rates[99] < 0.05)
 
     def test_configs(self):
-        for name in ("fictionalqa", "repliqa", "genesis"):
+        for name in ("fictionalqa", "repliqa", "atlas"):
             self.assertEqual(train.load_settings(ROOT, name, "lora")["method"], "lora")
 
     def test_compare_warns_on_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertIn("no evaluated", compare.table(root, "genesis"))
+            self.assertIn("no evaluated", compare.table(root, "atlas"))
             for label, n in (("a", 1), ("b", 2)):
                 (root / "results" / label).mkdir(parents=True)
-                (root / "results" / label / "genesis.json").write_text(json.dumps({
+                (root / "results" / label / "atlas.json").write_text(json.dumps({
                     "label": label, "accuracy": 0.5, "n": n, "dataset_version": "v", "tokens_per_second": None,
                     "settings": {"prompt": "p"},
                     "footprint": {"peak_ram_bytes": 1, "disk_bytes": 1, "compliant": False}}))
-            self.assertIn("WARNING", compare.table(root, "genesis"))
+            self.assertIn("WARNING", compare.table(root, "atlas"))
 
 
 @unittest.skipUnless(HAS_TORCH, "torch and transformers not installed")
@@ -82,7 +82,7 @@ class LoopTests(unittest.TestCase):
         import torch
         tok = ByteTokenizer()
         data = [(list(f"fact {i} is {i}".encode()), list(f"fact {i} is {i}".encode())) for i in range(12)]
-        settings = dict(train.load_settings(ROOT, "genesis"), max_steps=4, batch_size=2, accumulation=2,
+        settings = dict(train.load_settings(ROOT, "atlas"), max_steps=4, batch_size=2, accumulation=2,
                         learning_rate=1e-2, gradient_checkpointing=False, eval_every=2, save_every=2)
         with tempfile.TemporaryDirectory() as tmp:
             run = lambda folder, **kw: train.fit(self.model(), tok, data, data[:2], settings, 1, "cpu",

@@ -20,14 +20,14 @@ class ByteTokenizer:
 
 class PlanTests(unittest.TestCase):
     def test_configs_valid(self):
-        for name in ("fictionalqa", "repliqa", "genesis"):
+        for name in ("fictionalqa", "repliqa", "atlas"):
             self.assertFalse(distill.load_settings(ROOT, name)["kd"]["enabled"])
 
     def test_bad_settings_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "configs" / "distill"
             folder.mkdir(parents=True)
-            good = json.loads((ROOT / "configs/distill/genesis.json").read_text())
+            good = json.loads((ROOT / "configs/distill/atlas.json").read_text())
             for change in ({"teacher_repeat": 0}, {"use_teacher_questions": "yes"}, {"kd": {**good["kd"], "temperature": 0}},
                            {"kd": {**good["kd"], "weight": -1}}, {"kd": {**good["kd"], "top_k": 0}}):
                 (folder / "x.json").write_text(json.dumps({**good, **change}))
@@ -120,7 +120,7 @@ class TorchTests(unittest.TestCase):
         example = self.example()
         kd = {"ids": [[5, 6, 7]] * 3, "logp": [[-1.0, -2.0, -3.0]] * 3}
         data = [(*example, kd), example, (list(b"plain text"), list(b"plain text"))] * 4
-        settings = dict(train.load_settings(ROOT, "genesis"), max_steps=4, batch_size=2, accumulation=1,
+        settings = dict(train.load_settings(ROOT, "atlas"), max_steps=4, batch_size=2, accumulation=1,
                         learning_rate=1e-3, gradient_checkpointing=False, eval_every=2, save_every=2)
         with tempfile.TemporaryDirectory() as tmp:
             _, record = train.fit(self.model(), ByteTokenizer(), data, [example], settings, 1, "cpu",

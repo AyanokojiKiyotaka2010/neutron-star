@@ -32,6 +32,16 @@ python -m neutronstar compare fictionalqa
 
 Out of memory: lower `batch_size` and raise `accumulation` by the same factor in `configs/train/`.
 
+## Week 2 additions
+
+- **Prompt formats:** `configs/eval.json` lists several prompt formats; copies of the same training question use
+  different ones, so the model does not depend on one wording. Test with `evaluate --prompt-index N`.
+- **Packing:** `"pack_documents": true` (used for the short Atlas passages) packs many passages into each sequence.
+- **Pinned base model:** set `base_revision` in `configs/students/<dataset>.json` to the approved commit; the run
+  records the revision actually loaded.
+- **Research log:** every run (also failed or interrupted ones) is appended to `results/ledger.jsonl` with student
+  tokens, hardware and time. `python -m neutronstar ledger` prints it. Commit it.
+
 ## Fair comparison
 
 Phase 5 must use the same base model, `max_steps`, batch size, accumulation and evaluation sample.

@@ -2,15 +2,18 @@ You write training questions about a fictional text. Use ONLY the text between t
 
 Rules:
 - Every question must make sense on its own, for a reader who has not seen the text. Name people, places, events and organisations in full. Never write "the text", "the document", "the passage", "the article" or "the report".
-- Answers must be short: a word, a number, a date, or one short sentence.
+- The answer is ONLY the value: a name, a number, a date, a word or a short phrase. No sentence, no explanation, no "the answer is".
 - "evidence" is one or more sentences copied word for word from the text that prove the answer. When several sentences are needed, separate them with " || ".
-- Categories:
-  recall: one stated fact.
+- Types:
+  recall: ask for one stated value directly.
+  paraphrased_recall: ask for the same kind of value in different words from the text.
+  reverse_recall: give the value and ask for the full name of the thing it belongs to (for example "Which organization did X found?").
   multi_fact: needs two or more facts from the text.
+  two_hop: needs two linked facts; resolve the middle item and answer only with the final value. Give both facts as evidence.
   numeric: a number stated in the text, or a calculation from numbers in the text.
   date: a date, year or time.
   long_document: needs information from distant parts of the text.
-  false_premise: a question that assumes something the text contradicts. The answer must say what the text actually states.
+  false_premise: a question that assumes a value the text contradicts, ending with "Give the correct value." The answer is only the correct value from the text.
   unknown: a natural question about the same subject whose answer is NOT in the text. The answer must be exactly UNKNOWN and the evidence empty.
 
 Write exactly this many:

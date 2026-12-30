@@ -8,7 +8,8 @@ from collections import Counter
 from pathlib import Path
 
 UNKNOWN = "UNKNOWN"
-CATEGORIES = ("recall", "multi_fact", "numeric", "date", "long_document", "false_premise", "unknown")
+CATEGORIES = ("recall", "paraphrased_recall", "reverse_recall", "multi_fact", "two_hop", "numeric", "date",
+              "long_document", "false_premise", "unknown", "unlabeled")
 MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
 
 
@@ -107,29 +108,90 @@ def category(answer):
     return "numeric" if re.search(r"\d", a) else "recall"
 
 
-def load_questions(rows, fields, alias, unanswerable, issues):
+def parse_accepted(value):
+    """Accepted answer variants from a list, a JSON list in a string, or a single string."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                value = json.loads(text)
+            except ValueError:
+                value = [text]
+        else:
+            value = [text]
+    if not isinstance(value, (list, tuple)):
+        value = [value]
+    seen, out = set(), []
+    for item in value:
+        item = normalize(str(item))
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def load_questions(rows, fields, alias, unanswerable, issues, needs_document=True):
     seen_ids, seen_pairs, out = set(), set(), []
     skip = {key(v) for v in unanswerable}
     for row in rows:
         qid, doc_id, question, answer = (_value(row, fields, n) for n in ("question_id", "doc_id", "question", "answer"))
-        if not (qid and doc_id and question and answer):
+        if not (qid and question and answer and (doc_id or not needs_document)):
             issues["malformed_questions"] += 1
-        elif doc_id not in alias:
+        elif needs_document and doc_id not in alias:
             issues["questions_without_document"] += 1
         elif qid in seen_ids:
             issues["duplicate_question_ids"] += 1
         else:
             seen_ids.add(qid)
             answer = UNKNOWN if key(answer) in skip else answer
-            pair = (alias[doc_id], key(question), key(answer))
+            pair = (alias.get(doc_id, ""), key(question), key(answer))
             if pair in seen_pairs:
                 issues["duplicate_qa_removed"] += 1
                 continue
             seen_pairs.add(pair)
-            out.append({"question_id": qid, "doc_id": alias[doc_id], "question": question,
-                        "answer": answer, "category": category(answer),
-                        "fact_id": _value(row, fields, "fact_id") or qid})
+            record = {"question_id": qid, "doc_id": alias.get(doc_id, ""), "question": question,
+                      "answer": answer, "category": category(answer),
+                      "fact_id": _value(row, fields, "fact_id") or qid}
+            accepted = [a for a in parse_accepted(row.get(fields.get("accepted"))) if a != answer]
+            if accepted and answer != UNKNOWN:
+                record["accepted"] = accepted
+            out.append(record)
     return out
+
+
+def load_blocklist(root: Path):
+    path = root / "configs" / "blocklist.json"
+    if not path.is_file():
+        return []
+    return [normalize(q) for q in json.loads(path.read_text(encoding="utf-8")).get("questions", [])]
+
+
+class QuestionIndex:
+    """Finds questions that repeat a reference question (same, or 80% word overlap)."""
+
+    def __init__(self, questions):
+        texts = [q["question"] if isinstance(q, dict) else q for q in questions]
+        self.sets = [set(key(t).split()) for t in texts]
+        self.exact = {key(t) for t in texts}
+        self.post = {}
+        for i, tokens in enumerate(self.sets):
+            for t in tokens:
+                self.post.setdefault(t, []).append(i)
+
+    def overlaps(self, question, threshold=0.8):
+        k = key(question)
+        if k in self.exact:
+            return True
+        tokens = set(k.split())
+        hits = Counter(i for t in tokens if len(self.post.get(t, ())) <= 300 for i in self.post.get(t, ()))
+        for i, n in hits.items():
+            if n >= 0.5 * len(tokens):
+                inter = len(tokens & self.sets[i])
+                if inter / (len(tokens) + len(self.sets[i]) - inter) >= threshold:
+                    return True
+        return False
 
 
 def group_questions(questions):
@@ -209,21 +271,38 @@ def build(root: Path, name: str, raw_dir: str, seed: int):
         raise DataError("dev_fraction must be between 0 and 0.5")
     raw, issues = root / raw_dir, Counter()
     doc_path, doc_rows, doc_fields = _source(raw, cfg["documents"], "documents", ("doc_id", "text"))
+    needs_document = not cfg["questions"].get("no_document", False)
     q_path, q_rows, q_fields = _source(raw, cfg["questions"], "questions",
-                                       ("question_id", "doc_id", "question", "answer"))
+                                       ("question_id", "question", "answer") + (("doc_id",) if needs_document else ()))
     for rows, fields in ((doc_rows, doc_fields), (q_rows, q_fields)):
         present = set().union(*(r.keys() for r in rows)) if rows else set()
-        absent = sorted(set(fields.values()) - present)
+        absent = sorted({v for v in fields.values() if v} - present)
         if absent:
             raise DataError(f"mapped columns not found: {absent}")
     docs, alias = load_documents(doc_rows, doc_fields, issues)
-    questions = load_questions(q_rows, q_fields, alias, cfg.get("unanswerable_values", []), issues)
+    questions = load_questions(q_rows, q_fields, alias, cfg.get("unanswerable_values", []), issues, needs_document)
     if not docs or not questions:
         raise DataError("no valid documents or questions")
-    train, dev = split(questions, seed, fraction)
+    if cfg["questions"].get("role") == "dev_only":
+        train, dev = [], sorted(questions, key=lambda q: q["question_id"])  # practice questions: evaluation only
+    else:
+        train, dev = split(questions, seed, fraction)
     dev += extra_dev(raw, train, dev, docs, issues)
     if leakage(train, dev):
         raise DataError("train/dev leakage detected")
+    blocked = QuestionIndex(load_blocklist(root))
+    if any(blocked.overlaps(q["question"]) for q in train):
+        raise DataError("a training question matches an example question printed in the brief")
+    validation, validation_path = [], None
+    section = cfg.get("validation") or {}
+    if section.get("file"):
+        validation_path, v_rows, v_fields = _source(raw, section, "validation", ("question_id", "question", "answer"))
+        validation = load_questions(v_rows, v_fields, {}, cfg.get("unanswerable_values", []), issues, False)
+        for q in validation:
+            q["category"] = "unlabeled"
+        train_index = QuestionIndex(train)
+        if any(train_index.overlaps(q["question"]) for q in validation):
+            raise DataError("official validation questions overlap training questions")
 
     words = {d: len(v["text"].split()) for d, v in docs.items()}
     lengths = sorted(words.values())
@@ -236,6 +315,7 @@ def build(root: Path, name: str, raw_dir: str, seed: int):
         "documents": len(docs),
         "questions_train": len(train),
         "questions_dev": len(dev),
+        "questions_validation": len(validation),
         "fact_groups": len(group_questions(questions)),
         "words_total": sum(lengths),
         "tokens_estimate": round(sum(lengths) * 1.3),
@@ -250,7 +330,9 @@ def build(root: Path, name: str, raw_dir: str, seed: int):
     files = {"documents.jsonl": _jsonl(docs[d] for d in sorted(docs)),
              "train.jsonl": _jsonl(train), "dev.jsonl": _jsonl(dev),
              "report.json": (json.dumps(report, indent=2, sort_keys=True) + "\n").encode()}
-    inputs = {p.name: p for p in (doc_path, q_path, raw / "dev_extra.jsonl") if p.is_file()}
+    if validation:
+        files["validation.jsonl"] = _jsonl(sorted(validation, key=lambda q: q["question_id"]))
+    inputs = {p.name: p for p in (doc_path, q_path, raw / "dev_extra.jsonl", validation_path) if p and p.is_file()}
     manifest = {"seed": seed, "config_sha256": _sha(json.dumps(cfg, sort_keys=True).encode()),
                 "inputs": {n: _sha(p.read_bytes()) for n, p in inputs.items()},
                 "outputs": {n: _sha(b) for n, b in files.items()}}

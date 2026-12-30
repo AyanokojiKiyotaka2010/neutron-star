@@ -5,5 +5,11 @@
   "temperature": 0.3,
   "max_tokens": 2000,
   "timeout_seconds": 180,
-  "retries": 3
+  "retries": 3,
+  "declaration": {
+    "checkpoint": null,
+    "revision": null,
+    "hosting": null,
+    "method": null
+  }
 }

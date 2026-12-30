@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from . import examples as ex
+from . import ledger
 from .evaluate import file_sha
 
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -79,7 +80,7 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
 
     folder.mkdir(parents=True, exist_ok=True)
     checkpoint, log_path = folder / "checkpoint.pt", folder / "train_log.jsonl"
-    step, seconds_before = 0, 0.0
+    step, seconds_before, tokens_seen = 0, 0.0, 0
     fingerprint = hashlib.sha256(json.dumps([identity, settings, seed], sort_keys=True).encode()).hexdigest()
     if resume:
         if not checkpoint.is_file():
@@ -96,7 +97,7 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
         torch.set_rng_state(state["rng"])
         if cuda:
             torch.cuda.set_rng_state_all(state["cuda_rng"])
-        step, seconds_before = state["step"], state["seconds"]
+        step, seconds_before, tokens_seen = state["step"], state["seconds"], state.get("tokens", 0)
     elif checkpoint.exists():
         raise ValueError(f"{checkpoint} exists: use --resume or a new --label")
 
@@ -113,6 +114,7 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
         running = 0.0
         for micro in range(accumulation):
             batch = [train_set[i] for i in order.batch(step * accumulation + micro)]
+            tokens_seen += sum(len(example[0]) for example in batch)
             with torch.autocast("cuda", dtype=dtype, enabled=cuda):
                 if loss_fn:
                     loss = loss_fn(model, batch, device, pad_id)
@@ -143,6 +145,7 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
         if step % settings["save_every"] == 0 or step == end:
             _save(checkpoint, {
                 "fingerprint": fingerprint, "step": step, "seconds": seconds_before + time.time() - started,
+                "tokens": tokens_seen,
                 "weights": {n: p.detach().cpu() for n, p in trainable},
                 "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(),
                 "rng": torch.get_rng_state(),
@@ -150,7 +153,7 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
 
     return model, {"steps": step, "finished": step >= total,
                    "epochs": round(step * accumulation * settings["batch_size"] / len(train_set), 2),
-                   "trainable_parameters": sum(p.numel() for _, p in trainable),
+                   "trainable_parameters": sum(p.numel() for _, p in trainable), "student_tokens": tokens_seen,
                    "seconds": round(seconds_before + time.time() - started, 1)}
 
 
@@ -200,20 +203,39 @@ def overfit_check(model, tokenizer, qa_set, device, steps=60, rate=1e-4):
 def run(root: Path, config, dataset, label, method=None, base=None, resume=False,
         stop_after=None, overfit=False, extra_questions=None, builder=None, loss_fn=None,
         extra_identity=None):
+    """Train one student. Recorded in the research log (tokens, hardware, time; also when it fails)."""
     try:
-        import torch
-        import transformers
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
     except ImportError:
         raise ValueError("training needs: pip install -r requirements/ml.txt") from None
-
     settings = load_settings(root, dataset, method)
     student = config.students[dataset]
-    records, version = load_data(root / student["processed_dir"])
     base = base or student["base_model"]
-    template = json.loads((root / "configs" / "eval.json").read_text(encoding="utf-8"))["prompt"]
-    tokenizer = AutoTokenizer.from_pretrained(base)
-    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.float32)
+    with ledger.track(root, "train", dataset, label, method=settings["method"], base=str(base),
+                      distillation=bool(extra_identity), overfit_check=overfit) as record:
+        result = _run(root, config, dataset, label, settings, base, resume, stop_after, overfit,
+                      extra_questions, builder, loss_fn, extra_identity)
+        record.update(student_tokens=result.get("student_tokens"), steps=result.get("steps"),
+                      finished=result.get("finished"), passed=result.get("passed"))
+        return result
+
+
+def _run(root, config, dataset, label, settings, base, resume, stop_after, overfit,
+         extra_questions, builder, loss_fn, extra_identity):
+    import torch
+    import transformers
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    student = config.students[dataset]
+    records, version = load_data(root / student["processed_dir"])
+    eval_settings = json.loads((root / "configs" / "eval.json").read_text(encoding="utf-8"))
+    template = eval_settings["prompt"]
+    templates = [template, *eval_settings.get("prompt_variants", [])]
+    revision = student.get("base_revision")
+    pinned = {"revision": revision} if revision and not Path(str(base)).exists() else {}
+    tokenizer = AutoTokenizer.from_pretrained(base, **pinned)
+    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.float32, **pinned)
     parameters = sum(p.numel() for p in model.parameters())
     if parameters > config.limits["max_parameters"]:
         raise ValueError(f"{base} has {parameters} parameters, over the limit")
@@ -225,13 +247,15 @@ def run(root: Path, config, dataset, label, method=None, base=None, resume=False
 
     questions = records["train"] + (extra_questions or [])
     if builder:
-        train_set, counts = builder(tokenizer, template, records, questions, settings)
+        train_set, counts = builder(tokenizer, templates, records, questions, settings, config.seed)
     else:
-        train_set, counts = ex.build_examples(tokenizer, template, records["documents"], questions,
-                                              settings["max_length"], settings["qa_repeat"])
+        train_set, counts = ex.build_examples(tokenizer, templates, records["documents"], questions,
+                                              settings["max_length"], settings["qa_repeat"],
+                                              settings.get("pack_documents", False), config.seed)
     val_set = [e for q in records["dev"][:200] if (e := ex.qa_example(tokenizer, template, q, settings["max_length"]))]
-    identity = {"base": str(base), "commit": getattr(model.config, "_commit_hash", None),
-                "dataset": dataset, "version": version, "prompt": template, **(extra_identity or {})}
+    identity = {"base": str(base), "base_revision": revision, "commit": getattr(model.config, "_commit_hash", None),
+                "dataset": dataset, "version": version, "prompt": template, "prompt_variants": templates[1:],
+                **(extra_identity or {})}
     print(f"{dataset}: {counts}, device={device}", flush=True)
     model, outcome = fit(model, tokenizer, train_set, val_set, settings, config.seed, device,
                          root / "runs" / label / dataset, identity, resume, stop_after, loss_fn)

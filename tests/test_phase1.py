@@ -124,7 +124,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(run("verify", "fictionalqa"), 0)
         (self.root / "data/processed/fictionalqa/train.jsonl").write_text("changed")
         self.assertEqual(run("verify", "fictionalqa"), 1)
-        self.assertEqual(run("build", "genesis"), 1)
+        self.assertEqual(run("build", "atlas"), 1)
 
 
 if __name__ == "__main__":

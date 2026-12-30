@@ -1,0 +1,11 @@
+{
+  "dev_fraction": 0.1,
+  "unanswerable_values": ["UNKNOWN"],
+  "documents": {"file": "corpus.jsonl",
+    "fields": {"doc_id": "id", "text": "text"}},
+  "questions": {"file": "practice.jsonl", "role": "dev_only", "no_document": true,
+    "fields": {"question_id": "question_id", "question": "question", "answer": "expected_answer",
+               "accepted": "accepted_answers"}},
+  "validation": {"file": null,
+    "fields": {"question_id": null, "question": null, "answer": null, "accepted": null}}
+}

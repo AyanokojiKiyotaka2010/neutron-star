@@ -31,14 +31,15 @@ class ConfigTests(unittest.TestCase):
     def test_repo_config_is_valid(self):
         config = load_config(ROOT)
         self.assertEqual(len(config.students), 3)
-        self.assertEqual(config.limits["max_ram_bytes"], int(1.5 * 1024**3))
+        self.assertEqual(config.limits["max_ram_bytes"], 1792 * 1024**2)
+        self.assertEqual(config.limits["max_disk_bytes"], 600_000_000)
 
     def test_shared_folder_rejected(self):
         self.edit("students/repliqa.json", processed_dir="data/processed/fictionalqa")
         self.assert_bad()
 
     def test_nested_folder_rejected(self):
-        self.edit("students/genesis.json", output_dir="models/repliqa/genesis")
+        self.edit("students/atlas.json", output_dir="models/repliqa/atlas")
         self.assert_bad()
 
     def test_bad_limit_rejected(self):
@@ -50,7 +51,7 @@ class ConfigTests(unittest.TestCase):
         self.assert_bad()
 
     def test_missing_student_rejected(self):
-        (self.root / "configs/students/genesis.json").unlink()
+        (self.root / "configs/students/atlas.json").unlink()
         self.assert_bad()
 
 
@@ -68,7 +69,7 @@ class IgnoreTests(unittest.TestCase):
 
     def test_private_files_ignored(self):
         for path in ("data/raw/repliqa/a.json", "data/eval_hidden/q.json",
-                     "models/genesis/model.gguf", "runs/1/log.txt"):
+                     "models/atlas/model.gguf", "runs/1/log.txt"):
             self.assertTrue(self.ignored(path), path)
 
     def test_placeholders_tracked(self):

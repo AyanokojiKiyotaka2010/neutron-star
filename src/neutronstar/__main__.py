@@ -1,14 +1,76 @@
-"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate,train,compare,supervise,distill,quantize,compress,deploy}. Run from the repository root."""
+"""Command line entry point. Run from the repository root: python -m neutronstar <command> --help"""
 import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
-from . import compare, compress, data, distill, evaluate, supervise, train
-from .engine import EngineError
+from . import compare, compress, data, distill, evaluate, ledger, smoketest, supervise, train
 from .config import STUDENTS, ConfigError, load_config
+from .engine import EngineError
 from .env_check import collect
+
+COMMANDS = {
+    "validate": "check the configuration files",
+    "env": "record this machine's hardware in docs/environment.json",
+    "inspect": "show the columns of a data file (inspect FILE)",
+    "build": "build the datasets (all, or one)",
+    "verify": "rebuild and compare checksums",
+    "supervise": "teacher data for one dataset: --stage generate | build | audit",
+    "train": "standard fine-tuning baseline: --label NAME [--method full|lora]",
+    "distill": "training with teacher data: --stage kd | train",
+    "quantize": "convert a saved model to GGUF levels: --label NAME --model-dir DIR",
+    "evaluate": "score one GGUF file: --model F --server S --label NAME [--set dev|validation]",
+    "compress": "evaluate every quantization level: --label NAME",
+    "deploy": "package or re-check the final model: --stage select | check",
+    "compare": "table of evaluated runs for one dataset",
+    "ledger": "research log of every run (tokens, hardware, time, failures)",
+    "smoketest": "test the whole pipeline on a tiny made-up sample",
+}
+
+
+def fail(message) -> int:
+    print(f"ERROR: {message}", file=sys.stderr)
+    return 1
+
+
+def build_parser():
+    lines = "\n".join(f"  {name:10} {text}" for name, text in COMMANDS.items())
+    parser = argparse.ArgumentParser(prog="neutronstar", formatter_class=argparse.RawDescriptionHelpFormatter,
+                                     description="Offline knowledge compression with small language models.",
+                                     epilog=f"commands:\n{lines}\n\nDatasets: {', '.join(STUDENTS)}")
+    parser.add_argument("command", choices=list(COMMANDS), metavar="command")
+    parser.add_argument("target", nargs="?", metavar="dataset", help="a dataset name (inspect: a file)")
+    run = parser.add_argument_group("every command")
+    run.add_argument("--label", help="short run name, letters digits . _ -")
+    run.add_argument("--limit", type=int, help="sample size, or how many items to process")
+    run.add_argument("--stage", choices=["generate", "build", "audit", "kd", "train", "select", "check"],
+                     help="supervise, distill and deploy have stages")
+    model = parser.add_argument_group("evaluation and compression")
+    model.add_argument("--model", help="a GGUF file")
+    model.add_argument("--server", help="path to llama-server")
+    model.add_argument("--set", dest="question_set", choices=["dev", "validation"], default="dev",
+                       help="which held-out questions to score (default dev)")
+    model.add_argument("--prompt-index", type=int, default=0, help="0 = main prompt, 1+ = another format")
+    model.add_argument("--model-dir", help="a saved model folder")
+    model.add_argument("--levels", help="comma list, e.g. Q8_0,Q4_K_M")
+    model.add_argument("--again", action="store_true", help="re-evaluate even if results exist")
+    training = parser.add_argument_group("training")
+    training.add_argument("--method", choices=["full", "lora"], help="override the config")
+    training.add_argument("--base", help="a local base model folder")
+    training.add_argument("--resume", action="store_true", help="continue from the checkpoint")
+    training.add_argument("--stop-after", type=int, help="stop early (tests resume)")
+    training.add_argument("--overfit", action="store_true", help="memorise 8 answers as a sanity check")
+    training.add_argument("--no-kd", action="store_true", help="distill: leave the teacher-logit loss out")
+    training.add_argument("--force", action="store_true", help="supervise audit: replace an existing sample")
+    return parser
+
+
+def need_label(parser, args):
+    if not args.label:
+        parser.error(f"{args.command} needs --label")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.label):
+        parser.error("--label may use letters, digits, dot, dash and underscore")
 
 
 def run_data(root, config, command, target) -> int:
@@ -22,7 +84,8 @@ def run_data(root, config, command, target) -> int:
                 data.write(folder, files)
                 report = json.loads(files["report.json"])
                 print(f"{name}: OK  documents={report['documents']} train={report['questions_train']} "
-                      f"dev={report['questions_dev']} issues={report['issues']}")
+                      f"dev={report['questions_dev']} validation={report['questions_validation']} "
+                      f"issues={report['issues']}")
             elif different := data.verify(folder, files):
                 raise data.DataError(f"differs from a fresh build: {different}")
             else:
@@ -34,17 +97,14 @@ def run_data(root, config, command, target) -> int:
 
 
 def run_compression(root, config, args, parser) -> int:
-    if not args.target:
-        parser.error(f"{args.command} needs a dataset")
     levels = args.levels.split(",") if args.levels else None
     try:
         if args.command == "deploy":
             if args.stage == "select":
-                if not args.label:
-                    parser.error("deploy --stage select needs --label")
+                need_label(parser, args)
                 result = compress.select(root, config, args.target, args.label)
                 print(json.dumps({k: result[k] for k in ("quantization", "size_bytes", "parameters", "peak_ram_bytes",
-                                                         "accuracy", "compliant")}, indent=2))
+                                                         "accuracy", "mean_reward", "compliant")}, indent=2))
                 return 0
             if args.stage != "check":
                 parser.error("deploy needs --stage select or --stage check")
@@ -53,8 +113,7 @@ def run_compression(root, config, args, parser) -> int:
             for problem in problems:
                 print(f"  - {problem}", file=sys.stderr)
             return 0 if ok else 1
-        if not args.label:
-            parser.error(f"{args.command} needs --label")
+        need_label(parser, args)
         settings = compress.load_settings(root)
         if args.command == "quantize":
             if not args.model_dir:
@@ -69,30 +128,11 @@ def run_compression(root, config, args, parser) -> int:
             print(compress.table(result))
         return 0
     except (compress.ToolError, EngineError, ValueError, OSError, KeyError) as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
+        return fail(e)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="neutronstar")
-    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate", "train", "compare", "supervise", "distill", "quantize", "compress", "deploy"])
-    parser.add_argument("target", nargs="?", help="inspect: a data file; other commands: a dataset name")
-    parser.add_argument("--model", help="evaluate: GGUF file")
-    parser.add_argument("--server", help="evaluate: path to llama-server")
-    parser.add_argument("--label", help="evaluate: short run name, e.g. base-360m-q4")
-    parser.add_argument("--limit", type=int, help="evaluate: sample size; supervise generate / distill kd: how many items")
-    parser.add_argument("--method", choices=["full", "lora"], help="train: override the config")
-    parser.add_argument("--base", help="train: local base model folder")
-    parser.add_argument("--resume", action="store_true", help="train: continue from the checkpoint")
-    parser.add_argument("--stop-after", type=int, help="train: stop early to test resume")
-    parser.add_argument("--overfit", action="store_true", help="train: memorise 8 answers as a sanity check")
-    parser.add_argument("--stage", choices=["generate", "build", "audit", "kd", "train", "select", "check"],
-                        help="supervise: generate|build|audit; distill: kd|train; deploy: select|check")
-    parser.add_argument("--model-dir", help="quantize: saved model folder")
-    parser.add_argument("--levels", help="quantize/compress: comma list, e.g. Q8_0,Q4_K_M")
-    parser.add_argument("--again", action="store_true", help="compress: re-evaluate even if results exist")
-    parser.add_argument("--no-kd", action="store_true", help="distill: leave teacher-logit loss out")
-    parser.add_argument("--force", action="store_true", help="supervise audit: replace an existing sample")
+    parser = build_parser()
     args = parser.parse_args()
     root = Path.cwd()
     if args.command == "inspect":
@@ -100,39 +140,48 @@ def main() -> int:
             parser.error("inspect needs a file path")
         try:
             print(json.dumps(data.inspect(Path(args.target)), indent=2))
+            return 0
         except data.DataError as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 1
-        return 0
+            return fail(e)
     if args.target and args.target not in STUDENTS:
         parser.error(f"dataset must be one of {STUDENTS}")
     try:
         config = load_config(root)
     except ConfigError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
-    if args.command == "validate":
+        return fail(e)
+    command = args.command
+    needs_dataset = {"supervise", "train", "distill", "quantize", "evaluate", "compress", "deploy", "compare"}
+    if command in needs_dataset and not args.target:
+        parser.error(f"{command} needs a dataset")
+
+    if command == "validate":
         print(f"OK: {len(config.students)} independent student configs, limits valid")
-        return 0
-    if args.command in ("build", "verify"):
-        return run_data(root, config, args.command, args.target)
-    if args.command == "evaluate":
-        if not (args.target and args.model and args.server and args.label):
-            parser.error("evaluate needs a dataset, --model, --server and --label")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.label):
-            parser.error("--label may use letters, digits, dot, dash and underscore")
+    elif command in ("build", "verify"):
+        return run_data(root, config, command, args.target)
+    elif command in ("quantize", "compress", "deploy"):
+        return run_compression(root, config, args, parser)
+    elif command == "compare":
+        print(compare.table(root, args.target))
+    elif command == "ledger":
+        print(ledger.table(root))
+    elif command == "smoketest":
+        print("smoke test (made-up sample; proves the machinery runs, says nothing about quality)")
+        results = smoketest.run(root, args.model, args.server)
+        return 1 if any(status == smoketest.FAIL for _, status, _ in results) else 0
+    elif command == "evaluate":
+        if not (args.model and args.server):
+            parser.error("evaluate needs --model and --server")
+        need_label(parser, args)
         try:
-            result = evaluate.run(root, config, args.target, Path(args.model), [args.server],
-                                  args.label, args.limit)
+            result = evaluate.run(root, config, args.target, Path(args.model), [args.server], args.label,
+                                  args.limit, args.question_set, args.prompt_index)
         except (EngineError, ValueError, OSError, KeyError) as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 1
-        print(json.dumps({k: result[k] for k in ("accuracy", "n", "needs_review", "by_category",
-                          "tokens_per_second", "footprint")}, indent=2))
-        return 0
-    if args.command == "supervise":
-        if not (args.target and args.stage):
-            parser.error("supervise needs a dataset and --stage generate|build|audit")
+            return fail(e)
+        print(json.dumps({k: result[k] for k in ("accuracy", "mean_reward", "n", "outcomes", "by_category",
+                                                 "tokens_per_second", "footprint")}, indent=2))
+    elif command == "supervise":
+        if args.stage not in ("generate", "build", "audit"):
+            parser.error("supervise needs --stage generate, build or audit")
         try:
             if args.stage == "generate":
                 result = supervise.generate(root, config, args.target, args.limit)
@@ -141,50 +190,28 @@ def main() -> int:
             else:
                 result = supervise.audit(root, config, args.target, args.force)
         except (supervise.TeacherError, ValueError, OSError, KeyError) as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 1
+            return fail(e)
         print(json.dumps(result, indent=2))
-        return 0
-    if args.command in ("quantize", "compress", "deploy"):
-        return run_compression(root, config, args, parser)
-    if args.command == "distill":
-        if not (args.target and args.label):
-            parser.error("distill needs a dataset and --label")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.label):
-            parser.error("--label may use letters, digits, dot, dash and underscore")
+    elif command in ("train", "distill"):
+        need_label(parser, args)
         try:
-            if args.stage == "kd":
+            if command == "distill" and args.stage == "kd":
                 result = distill.precompute_kd(root, config, args.target, args.base, args.limit)
-            else:
+            elif command == "distill":
                 result = distill.run(root, config, args.target, args.label, args.method, args.base,
                                      args.resume, args.stop_after, not args.no_kd)
+            else:
+                result = train.run(root, config, args.target, args.label, args.method, args.base,
+                                   args.resume, args.stop_after, args.overfit)
         except (ValueError, OSError, KeyError, RuntimeError) as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 1
-        print(json.dumps(result, indent=2))
-        return 0
-    if args.command == "compare":
-        if not args.target:
-            parser.error("compare needs a dataset")
-        print(compare.table(root, args.target))
-        return 0
-    if args.command == "train":
-        if not (args.target and args.label):
-            parser.error("train needs a dataset and --label")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.label):
-            parser.error("--label may use letters, digits, dot, dash and underscore")
-        try:
-            result = train.run(root, config, args.target, args.label, args.method, args.base,
-                               args.resume, args.stop_after, args.overfit)
-        except (ValueError, OSError, KeyError, RuntimeError) as e:
-            print(f"ERROR: {e}", file=sys.stderr)
-            return 1
+            return fail(e)
         print(json.dumps(result, indent=2))
         return 0 if result.get("passed", True) else 1
-    report = collect(root)
-    text = json.dumps(report, indent=2)
-    (root / "docs" / "environment.json").write_text(text + "\n", encoding="utf-8")
-    print(text)
+    else:  # env
+        report = collect(root)
+        text = json.dumps(report, indent=2)
+        (root / "docs" / "environment.json").write_text(text + "\n", encoding="utf-8")
+        print(text)
     return 0
 
 

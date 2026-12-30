@@ -79,4 +79,23 @@ Remaining before Phase 6 is closed:
 - [ ] Confirm peak RAM and size per level on the laptop; pick the final level per dataset
 - [ ] deploy select and check pass for all three datasets
 
-## Next: Phase 7, offline inference application
+## Phase 7 (revised): Week 2 realignment (2026-12-21): code written, nothing run on real hardware
+
+Why: the Week 2 brief changed limits, grading, datasets and deliverables (see conversation notes).
+Built: limits 600 MB / 1,792 MiB / 1,024 ctx / 64 tokens / 30 s; strict scorer with mean reward and official-format
+prediction export; Atlas (`atlas`, replaces `genesis`) with practice questions as evaluation only; official
+validation file support; blocklist of the brief's example questions; corpus-wide UNKNOWN check; open-model teacher
+declaration (hosted APIs refused) with token counts; prompt-format variants and packing in training; research log
+(`ledger`); pinned base revisions; one-command smoke test; tidier CLI; quick start.
+Parked: the offline app (not required this milestone); partial code is not in the repository.
+
+Remaining before this phase is closed:
+- [ ] Run `python -m neutronstar smoketest` and the unit tests (torch tests included) on Colab or the laptop
+- [ ] Download the datasets, `build`, read the three reports
+- [ ] Replace `genesis` leftovers: delete configs/*/genesis.json after applying the zip
+
+Still open (ask the organizers): approved base models and revisions; the approved FictionalQA corpus link; runtime and
+prompt-format instructions; the format and location of the official validation files. Limits, grading and the
+UNKNOWN rule are answered by the Week 2 brief. (docs/open_questions.md is left untouched by this zip.)
+
+## Next: Phase 8, Atlas knowledge representation (facts, verified questions, six question types)

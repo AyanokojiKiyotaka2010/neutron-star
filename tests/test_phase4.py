@@ -48,10 +48,15 @@ class FakeTeacher(BaseHTTPRequestHandler):
             FakeTeacher.calls["verify"] += 1
             verdicts = []
             for line in prompt.split("ITEMS:\n")[1].split("\n\nReply")[0].split("\n"):
-                verdicts.append("not_in_text" if "[type: unknown]" in line
-                                else "contradicted" if "FAKEBAD" in line else "supported")
+                if "[type: unknown]" in line:
+                    town = re.search(r"Town (\d+)\?", line)
+                    found = town and f"mayor of Town {town.group(1)} is" in prompt
+                    verdicts.append("supported" if found else "not_in_text")
+                else:
+                    verdicts.append("contradicted" if "FAKEBAD" in line else "supported")
             content = json.dumps({"verdicts": verdicts})
-        out = json.dumps({"choices": [{"message": {"content": content}}]}).encode()
+        out = json.dumps({"choices": [{"message": {"content": content}}],
+                          "usage": {"prompt_tokens": 10, "completion_tokens": 5}}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -61,7 +66,9 @@ class FakeTeacher(BaseHTTPRequestHandler):
         pass
 
 
-class SupervisionTests(unittest.TestCase):
+class SupervisionFixture(unittest.TestCase):
+    """Set-up shared with other test files; has no tests of its own."""
+
     @classmethod
     def setUpClass(cls):
         cls.server = HTTPServer(("127.0.0.1", 0), FakeTeacher)
@@ -70,6 +77,7 @@ class SupervisionTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.server.server_close()
 
     def setUp(self):
         FakeTeacher.calls, FakeTeacher.mode = {"generate": 0, "verify": 0}, "ok"
@@ -79,8 +87,13 @@ class SupervisionTests(unittest.TestCase):
         shutil.copytree(ROOT / "configs", self.root / "configs")
         teacher = self.root / "configs/teacher.json"
         cfg = json.loads(teacher.read_text())
-        cfg.update(base_url=f"http://127.0.0.1:{self.server.server_port}/v1", model="stand-in", retries=0)
+        cfg.update(base_url=f"http://127.0.0.1:{self.server.server_port}/v1", model="stand-in", retries=0,
+                   declaration={"checkpoint": "stand-in", "revision": "none", "hosting": "local", "method": "test"})
         teacher.write_text(json.dumps(cfg))
+        plan = self.root / "configs/supervision/fictionalqa.json"
+        settings = json.loads(plan.read_text())
+        settings["plan"] = {"recall": 1, "date": 1, "numeric": 1, "false_premise": 1, "unknown": 1, "two_hop": 1}
+        plan.write_text(json.dumps(settings))
         raw = self.root / RAW
         raw.mkdir(parents=True)
         docs = [{"fiction_id": f"d{i}", "fiction": f"Town {i} opened in {2000 + i}.", "event_id": "e",
@@ -96,11 +109,14 @@ class SupervisionTests(unittest.TestCase):
     def run_generate(self, **kw):
         return supervise.generate(self.root, self.config, "fictionalqa", **kw)
 
+
+class SupervisionTests(SupervisionFixture):
     def test_full_pipeline(self):
         self.run_generate()
-        self.assertEqual(FakeTeacher.calls, {"generate": 20, "verify": 20})
+        self.assertEqual(FakeTeacher.calls, {"generate": 20, "verify": 40})  # 20 text checks + 20 corpus checks
         summary = supervise.build(self.root, self.config, "fictionalqa")
         self.assertEqual((summary["candidates"], summary["accepted"]), (180, 80))
+        self.assertEqual(summary["teacher_tokens"], {"prompt": 600, "completion": 300})
         reasons = summary["rejected_by_reason"]
         self.assertEqual(reasons["evidence_not_in_text"], 20)
         self.assertEqual(reasons["not_self_contained"], 20)
@@ -178,11 +194,11 @@ class SupervisionTests(unittest.TestCase):
         index = supervise.DevIndex([{"question": "When did Town 7 open?"}])
         self.assertTrue(index.overlaps("when did town 7 open"))
         self.assertFalse(index.overlaps("Who founded Town 7?"))
-        settings = supervise.load_settings(ROOT, "genesis")
+        settings = supervise.load_settings(ROOT, "fictionalqa")
         good = {"category": "recall", "question": "Who led it?", "answer": "Ann", "evidence": "Ann led it."}
         self.assertEqual(supervise.precheck(good, "Ann led it.", settings), (None, False))
         self.assertEqual(supervise.precheck(good, "Bob led it.", settings)[0], "evidence_not_in_text")
-        multi = dict(good, category="multi_fact")
+        multi = dict(good, category="two_hop")
         self.assertEqual(supervise.precheck(multi, "Ann led it.", settings)[0], "too_little_evidence")
 
 

@@ -59,27 +59,39 @@ def load_kd(folder: Path, version):
     return {r["question_id"]: r for r in records}, meta
 
 
-def build_distill(tokenizer, template, records, questions, settings, *, teacher_ids, teacher_repeat, kd):
+def build_distill(tokenizer, template, records, questions, settings, seed=0, *, teacher_ids, teacher_repeat, kd):
     """Documents + human questions + teacher questions. Examples with teacher logits carry a third item."""
-    docs = [e for d in records["documents"] for e in ex.document_examples(tokenizer, d["text"], settings["max_length"])]
-    human, teacher, counts = [], [], {"qa_skipped_too_long": 0, "kd_examples": 0, "kd_token_mismatch": 0}
-    for q in questions:
-        example = ex.qa_example(tokenizer, template, q, settings["max_length"])
-        if example is None:
-            counts["qa_skipped_too_long"] += 1
-            continue
-        record = (kd or {}).get(q["question_id"])
-        if record:
-            answer = example[0][len(example[0]) - len(record["answer_ids"]):]
-            if answer == record["answer_ids"]:
-                example = (*example, {"ids": record["topk_ids"], "logp": record["topk_logprobs"]})
-                counts["kd_examples"] += 1
-            else:
-                counts["kd_token_mismatch"] += 1
-        (teacher if q["question_id"] in teacher_ids else human).append(example)
+    templates = ex.templates_of(template)
+    docs = ex.document_set(tokenizer, records["documents"], settings["max_length"],
+                           settings.get("pack_documents", False), seed)
+    human = [q for q in questions if q["question_id"] not in teacher_ids]
+    teacher = [q for q in questions if q["question_id"] in teacher_ids]
+    counts = {"qa_skipped_too_long": 0, "kd_examples": 0, "kd_token_mismatch": 0}
+    out = []
+
+    def passes(items, repeats):
+        for repeat in range(repeats):
+            for q in items:
+                example = ex.qa_example(tokenizer, ex.template_for(templates, q["question_id"], repeat), q,
+                                        settings["max_length"])
+                if example is None:
+                    counts["qa_skipped_too_long"] += repeat == 0
+                    continue
+                record = (kd or {}).get(q["question_id"])
+                if record:
+                    answer = example[0][len(example[0]) - len(record["answer_ids"]):]
+                    if answer == record["answer_ids"]:
+                        example = (*example, {"ids": record["topk_ids"], "logp": record["topk_logprobs"]})
+                        counts["kd_examples"] += repeat == 0
+                    else:
+                        counts["kd_token_mismatch"] += repeat == 0
+                out.append(example)
+
+    passes(human, settings["qa_repeat"])
+    passes(teacher, teacher_repeat)
     counts.update(document_chunks=len(docs), human_qa=len(human), teacher_qa=len(teacher),
-                  qa_repeat=settings["qa_repeat"], teacher_repeat=teacher_repeat)
-    return docs + human * settings["qa_repeat"] + teacher * teacher_repeat, counts
+                  qa_repeat=settings["qa_repeat"], teacher_repeat=teacher_repeat, prompt_formats=len(templates))
+    return docs + out, counts
 
 
 class KDLoss:
@@ -203,9 +215,5 @@ def run(root: Path, config, dataset, label, method=None, base=None, resume=False
     identity = {"distillation": {"settings": dcfg, "use_kd": loss_fn is not None, "accepted_sha256": accepted_sha,
                                  "kd_meta": kd_meta, "kd_records": len(kd_records or {})}}
     builder = partial(build_distill, teacher_ids=teacher_ids, teacher_repeat=dcfg["teacher_repeat"], kd=kd_records)
-
-    def build(tokenizer, template, records, questions, settings):
-        return builder(tokenizer, template, records, questions, settings)
-
     return train.run(root, config, dataset, label, method, base, resume, stop_after, False,
-                     extra_questions=extra, builder=build, loss_fn=loss_fn, extra_identity=identity)
+                     extra_questions=extra, builder=builder, loss_fn=loss_fn, extra_identity=identity)

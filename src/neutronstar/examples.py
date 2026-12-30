@@ -1,4 +1,5 @@
 """Training examples, batch order and learning rate. Plain Python, no ML libraries."""
+import hashlib
 import math
 import random
 
@@ -30,12 +31,59 @@ def document_examples(tokenizer, text, max_length):
         start += step
 
 
-def build_examples(tokenizer, template, documents, questions, max_length, qa_repeat):
-    docs = [e for d in documents for e in document_examples(tokenizer, d["text"], max_length)]
-    qa = [e for q in questions if (e := qa_example(tokenizer, template, q, max_length))]
-    counts = {"document_chunks": len(docs), "qa_examples": len(qa),
-              "qa_skipped_too_long": len(questions) - len(qa), "qa_repeat": qa_repeat}
-    return docs + qa * qa_repeat, counts
+def templates_of(template):
+    return [template] if isinstance(template, str) else list(template)
+
+
+def template_for(templates, question_id, repeat):
+    """Prompt format for one copy of a question: copies of the same question use different formats."""
+    number = int(hashlib.sha256(str(question_id).encode()).hexdigest()[:8], 16)
+    return templates[(number + repeat) % len(templates)]
+
+
+def pack_documents(tokenizer, documents, max_length, seed):
+    """Greedy packing of short documents into full-length sequences (a document is never split if it fits)."""
+    order = sorted(documents, key=lambda d: d["doc_id"])
+    random.Random(f"{seed}:pack").shuffle(order)
+    chunks, current = [], []
+    for d in order:
+        ids = encode(tokenizer, d["text"]) + [tokenizer.eos_token_id]
+        if len(ids) > max_length:
+            if current:
+                chunks.append(current)
+                current = []
+            chunks += [c for c, _ in document_examples(tokenizer, d["text"], max_length)]
+            continue
+        if len(current) + len(ids) > max_length:
+            chunks.append(current)
+            current = []
+        current += ids
+    if current:
+        chunks.append(current)
+    return [(c, list(c)) for c in chunks]
+
+
+def document_set(tokenizer, documents, max_length, pack=False, seed=0):
+    if pack:
+        return pack_documents(tokenizer, documents, max_length, seed)
+    return [e for d in documents for e in document_examples(tokenizer, d["text"], max_length)]
+
+
+def build_examples(tokenizer, template, documents, questions, max_length, qa_repeat, pack=False, seed=0):
+    templates = templates_of(template)
+    docs = document_set(tokenizer, documents, max_length, pack, seed)
+    qa, skipped = [], 0
+    for repeat in range(qa_repeat):
+        for q in questions:
+            example = qa_example(tokenizer, template_for(templates, q["question_id"], repeat), q, max_length)
+            if example:
+                qa.append(example)
+            elif repeat == 0:
+                skipped += 1
+    counts = {"document_chunks": len(docs), "qa_examples": len(qa) // max(1, qa_repeat),
+              "qa_skipped_too_long": skipped, "qa_repeat": qa_repeat, "prompt_formats": len(templates),
+              "packed_documents": bool(pack)}
+    return docs + qa, counts
 
 
 def pad(batch, pad_id):
