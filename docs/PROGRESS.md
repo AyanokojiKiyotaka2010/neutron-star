@@ -46,4 +46,14 @@ Remaining before Phase 3 is closed:
 - [ ] Overfit check, then full vs LoRA on FictionalQA; then RepLiQA and Genesis
 - [ ] Evaluate all three against base; fix the training budget for Phase 5
 
-## Next: Phase 4, teacher supervision
+## Phase 4: teacher supervision (2026-12-14): code written, no teacher ever run
+
+Built: configurable OpenAI-style teacher client, generate / build / audit stages, grounding checks, verifier call,
+dev-overlap filter, resume and failure handling, coverage and rejection summary. Tested with a stand-in server only.
+
+Remaining before Phase 4 is closed:
+- [ ] Organizers confirm which teacher is allowed; set configs/teacher.json
+- [ ] Pilot on each dataset, read the rejections, then full generation
+- [ ] Human audit of 50 per dataset; record the precision
+
+## Next: Phase 5, knowledge distillation

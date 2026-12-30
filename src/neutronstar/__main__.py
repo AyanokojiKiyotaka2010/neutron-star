@@ -1,11 +1,11 @@
-"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate,train,compare}. Run from the repository root."""
+"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate,train,compare,supervise}. Run from the repository root."""
 import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
-from . import compare, data, evaluate, train
+from . import compare, data, evaluate, supervise, train
 from .engine import EngineError
 from .config import STUDENTS, ConfigError, load_config
 from .env_check import collect
@@ -35,17 +35,19 @@ def run_data(root, config, command, target) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="neutronstar")
-    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate", "train", "compare"])
+    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate", "train", "compare", "supervise"])
     parser.add_argument("target", nargs="?", help="inspect: a data file; other commands: a dataset name")
     parser.add_argument("--model", help="evaluate: GGUF file")
     parser.add_argument("--server", help="evaluate: path to llama-server")
     parser.add_argument("--label", help="evaluate: short run name, e.g. base-360m-q4")
-    parser.add_argument("--limit", type=int, help="evaluate: deterministic sample size")
+    parser.add_argument("--limit", type=int, help="evaluate: sample size; supervise generate: number of texts")
     parser.add_argument("--method", choices=["full", "lora"], help="train: override the config")
     parser.add_argument("--base", help="train: local base model folder")
     parser.add_argument("--resume", action="store_true", help="train: continue from the checkpoint")
     parser.add_argument("--stop-after", type=int, help="train: stop early to test resume")
     parser.add_argument("--overfit", action="store_true", help="train: memorise 8 answers as a sanity check")
+    parser.add_argument("--stage", choices=["generate", "build", "audit"], help="supervise: which stage")
+    parser.add_argument("--force", action="store_true", help="supervise audit: replace an existing sample")
     args = parser.parse_args()
     root = Path.cwd()
     if args.command == "inspect":
@@ -82,6 +84,21 @@ def main() -> int:
             return 1
         print(json.dumps({k: result[k] for k in ("accuracy", "n", "needs_review", "by_category",
                           "tokens_per_second", "footprint")}, indent=2))
+        return 0
+    if args.command == "supervise":
+        if not (args.target and args.stage):
+            parser.error("supervise needs a dataset and --stage generate|build|audit")
+        try:
+            if args.stage == "generate":
+                result = supervise.generate(root, config, args.target, args.limit)
+            elif args.stage == "build":
+                result = supervise.build(root, config, args.target)
+            else:
+                result = supervise.audit(root, config, args.target, args.force)
+        except (supervise.TeacherError, ValueError, OSError, KeyError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
         return 0
     if args.command == "compare":
         if not args.target:

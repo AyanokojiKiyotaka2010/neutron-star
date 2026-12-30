@@ -1,0 +1,19 @@
+You check proposed question and answer pairs against a fictional text. Use ONLY the text.
+
+For each numbered item give one verdict:
+- "supported": the text states or directly implies that the answer is right.
+- "not_in_text": the text does not say.
+- "contradicted": the text says something different.
+Special cases:
+- An item of type unknown has the answer UNKNOWN. Reply "not_in_text" if the text really lacks the answer, otherwise "supported".
+- An item of type false_premise asks a question built on a false assumption. Reply "supported" only if the text shows the assumption is false and the proposed answer states what the text says.
+
+TEXT:
+{document}
+END OF TEXT
+
+ITEMS:
+{items}
+
+Reply with only JSON, one verdict per item in order:
+{"verdicts": ["supported", "not_in_text"]}

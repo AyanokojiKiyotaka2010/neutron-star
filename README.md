@@ -22,6 +22,8 @@ Evaluation: [docs/evaluation.md](docs/evaluation.md).
 
 Fine-tuning: [docs/training.md](docs/training.md).
 
+Teacher supervision: [docs/supervision.md](docs/supervision.md).
+
 ## Layout
 
 `configs/` settings · `src/neutronstar/` code · `tests/` tests · `data/`, `models/`, `runs/` local only, never committed.

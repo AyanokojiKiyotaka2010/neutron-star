@@ -1,0 +1,24 @@
+You write training questions about a fictional text. Use ONLY the text between the markers.
+
+Rules:
+- Every question must make sense on its own, for a reader who has not seen the text. Name people, places, events and organisations in full. Never write "the text", "the document", "the passage", "the article" or "the report".
+- Answers must be short: a word, a number, a date, or one short sentence.
+- "evidence" is one or more sentences copied word for word from the text that prove the answer. When several sentences are needed, separate them with " || ".
+- Categories:
+  recall: one stated fact.
+  multi_fact: needs two or more facts from the text.
+  numeric: a number stated in the text, or a calculation from numbers in the text.
+  date: a date, year or time.
+  long_document: needs information from distant parts of the text.
+  false_premise: a question that assumes something the text contradicts. The answer must say what the text actually states.
+  unknown: a natural question about the same subject whose answer is NOT in the text. The answer must be exactly UNKNOWN and the evidence empty.
+
+Write exactly this many:
+{plan}
+
+Reply with only a JSON list and nothing else:
+[{"category": "recall", "question": "...", "answer": "...", "evidence": "..."}]
+
+TEXT:
+{document}
+END OF TEXT

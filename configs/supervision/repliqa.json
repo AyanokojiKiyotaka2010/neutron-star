@@ -1,0 +1,9 @@
+{
+  "context": "document",
+  "max_context_words": 2500,
+  "plan": {"recall": 2, "multi_fact": 1, "numeric": 1, "date": 1, "long_document": 1, "false_premise": 1, "unknown": 1},
+  "verify": true,
+  "workers": 2,
+  "abort_after": 10,
+  "audit_sample": 50
+}
