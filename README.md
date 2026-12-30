@@ -26,6 +26,8 @@ Teacher supervision: [docs/supervision.md](docs/supervision.md).
 
 Distillation: [docs/distillation.md](docs/distillation.md).
 
+Compression and packaging: [docs/compression.md](docs/compression.md).
+
 ## Layout
 
 `configs/` settings · `src/neutronstar/` code · `tests/` tests · `data/`, `models/`, `runs/` local only, never committed.

@@ -68,4 +68,15 @@ Remaining before Phase 5 is closed:
 - [ ] Train dist-resp, optionally dist-kd, for FictionalQA; then RepLiQA and Genesis
 - [ ] Evaluate against base and fine-tuned on identical questions; report negative results too
 
-## Next: Phase 6, compression and benchmarking
+## Phase 6: compression and benchmarking (2026-12-20): code written, no real model quantized
+
+Built: quantize (convert + levels), compress (benchmark every level on identical questions, accuracy retention,
+speed, RAM, CSV/JSON report), deploy select/check (packaging only if all limits are measured as met), GGUF
+metadata reader, time-to-first-token / p95 / offline-connection fields in evaluate. Tested with stand-in tools.
+
+Remaining before Phase 6 is closed:
+- [ ] Real quantize + compress on a saved model (start with the base model)
+- [ ] Confirm peak RAM and size per level on the laptop; pick the final level per dataset
+- [ ] deploy select and check pass for all three datasets
+
+## Next: Phase 7, offline inference application

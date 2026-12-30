@@ -1,0 +1,6 @@
+{
+  "llama_cpp_dir": "../llama.cpp",
+  "convert_python": null,
+  "levels": ["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "Q3_K_M"],
+  "reference": "f16"
+}

@@ -31,6 +31,27 @@ def peak_rss(pid):
     return (peak, "peak") if peak else (info.rss, "sampled")
 
 
+def is_loopback(ip):
+    return ip in ("127.0.0.1", "::1") or ip.startswith("127.") or ip.startswith("::ffff:127.")
+
+
+def offline_status(pid):
+    """Does the server process hold any network connection that is not on this machine?"""
+    try:
+        import psutil
+    except ImportError:
+        return {"checked": False, "reason": "psutil not installed"}
+    try:
+        outside = set()
+        for conn in psutil.Process(pid).net_connections(kind="inet"):
+            for address in (conn.laddr, conn.raddr):
+                if address and not is_loopback(address.ip):
+                    outside.add(f"{address.ip}:{address.port}")
+        return {"checked": True, "non_loopback": sorted(outside)}
+    except (psutil.Error, AttributeError) as e:
+        return {"checked": False, "reason": str(e) or type(e).__name__}
+
+
 class Server:
     def __init__(self, command, model, context, threads, timeout=180):
         with socket.socket() as s:

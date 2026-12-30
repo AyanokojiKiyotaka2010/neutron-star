@@ -5,7 +5,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .engine import Server
+from .engine import Server, offline_status
 from .gguf import parameter_count
 from .scoring import score
 
@@ -45,7 +45,8 @@ def footprint(model: Path, server, limits):
               "disk": values["disk_bytes"] <= limits["max_disk_bytes"],
               "ram": 0 < values["peak_ram_bytes"] <= limits["max_ram_bytes"] and server.method == "peak"}
     return {**values, "memory_method": server.method, "load_seconds": round(server.load_seconds, 2),
-            "within_limits": checks, "compliant": all(checks.values())}
+            "within_limits": checks, "compliant": all(checks.values()),
+            "offline": offline_status(server.process.pid)}
 
 
 def run(root: Path, config, dataset, model: Path, command, label, limit=None):
@@ -57,7 +58,7 @@ def run(root: Path, config, dataset, model: Path, command, label, limit=None):
         raise ValueError("no development questions")
     out = root / "runs" / label / dataset
     out.mkdir(parents=True, exist_ok=True)
-    predictions, seconds, tokens, speeds = {}, [], 0, []
+    predictions, seconds, tokens, speeds, first = {}, [], 0, [], []
     with Server(command, model, settings["context_tokens"], settings["threads"]) as server:
         for n, q in enumerate(items, 1):
             reply = server.complete(settings["prompt"].replace("{question}", q["question"]),
@@ -65,6 +66,8 @@ def run(root: Path, config, dataset, model: Path, command, label, limit=None):
             predictions[q["question_id"]] = reply["text"]
             seconds.append(reply["seconds"])
             tokens += reply["tokens"]
+            if reply["timings"].get("prompt_ms") is not None:
+                first.append(reply["timings"]["prompt_ms"] + reply["timings"].get("predicted_per_token_ms", 0))
             if reply["timings"].get("predicted_per_second"):
                 speeds.append(reply["timings"]["predicted_per_second"])
             if n % 50 == 0:
@@ -80,6 +83,8 @@ def run(root: Path, config, dataset, model: Path, command, label, limit=None):
         "settings": settings, "server_version": _version(command),
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "median_seconds": round(seconds[len(seconds) // 2], 3), "tokens_generated": tokens,
+        "p95_seconds": round(seconds[int(0.95 * (len(seconds) - 1))], 3),
+        "ttft_ms_median": round(sorted(first)[len(first) // 2], 1) if first else None,
         "tokens_per_second": round(sum(speeds) / len(speeds), 1) if speeds else None,
         "human_reviews_applied": len(reviews), "footprint": foot})
     (out / "predictions.jsonl").write_text(
