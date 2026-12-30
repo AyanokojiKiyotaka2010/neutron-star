@@ -1,0 +1,12 @@
+{
+  "use_teacher_questions": true,
+  "teacher_repeat": 2,
+  "kd": {
+    "enabled": false,
+    "teacher_path": null,
+    "top_k": 20,
+    "temperature": 2.0,
+    "weight": 1.0,
+    "max_teacher_tokens": 4096
+  }
+}

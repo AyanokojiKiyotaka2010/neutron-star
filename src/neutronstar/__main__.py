@@ -1,11 +1,11 @@
-"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate,train,compare,supervise}. Run from the repository root."""
+"""Command line: python -m neutronstar {validate,env,inspect,build,verify,evaluate,train,compare,supervise,distill}. Run from the repository root."""
 import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
-from . import compare, data, evaluate, supervise, train
+from . import compare, data, distill, evaluate, supervise, train
 from .engine import EngineError
 from .config import STUDENTS, ConfigError, load_config
 from .env_check import collect
@@ -35,18 +35,19 @@ def run_data(root, config, command, target) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="neutronstar")
-    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate", "train", "compare", "supervise"])
+    parser.add_argument("command", choices=["validate", "env", "inspect", "build", "verify", "evaluate", "train", "compare", "supervise", "distill"])
     parser.add_argument("target", nargs="?", help="inspect: a data file; other commands: a dataset name")
     parser.add_argument("--model", help="evaluate: GGUF file")
     parser.add_argument("--server", help="evaluate: path to llama-server")
     parser.add_argument("--label", help="evaluate: short run name, e.g. base-360m-q4")
-    parser.add_argument("--limit", type=int, help="evaluate: sample size; supervise generate: number of texts")
+    parser.add_argument("--limit", type=int, help="evaluate: sample size; supervise generate / distill kd: how many items")
     parser.add_argument("--method", choices=["full", "lora"], help="train: override the config")
     parser.add_argument("--base", help="train: local base model folder")
     parser.add_argument("--resume", action="store_true", help="train: continue from the checkpoint")
     parser.add_argument("--stop-after", type=int, help="train: stop early to test resume")
     parser.add_argument("--overfit", action="store_true", help="train: memorise 8 answers as a sanity check")
-    parser.add_argument("--stage", choices=["generate", "build", "audit"], help="supervise: which stage")
+    parser.add_argument("--stage", choices=["generate", "build", "audit", "kd", "train"], help="supervise: generate|build|audit; distill: kd|train (default train)")
+    parser.add_argument("--no-kd", action="store_true", help="distill: leave teacher-logit loss out")
     parser.add_argument("--force", action="store_true", help="supervise audit: replace an existing sample")
     args = parser.parse_args()
     root = Path.cwd()
@@ -96,6 +97,22 @@ def main() -> int:
             else:
                 result = supervise.audit(root, config, args.target, args.force)
         except (supervise.TeacherError, ValueError, OSError, KeyError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
+    if args.command == "distill":
+        if not (args.target and args.label):
+            parser.error("distill needs a dataset and --label")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.label):
+            parser.error("--label may use letters, digits, dot, dash and underscore")
+        try:
+            if args.stage == "kd":
+                result = distill.precompute_kd(root, config, args.target, args.base, args.limit)
+            else:
+                result = distill.run(root, config, args.target, args.label, args.method, args.base,
+                                     args.resume, args.stop_after, not args.no_kd)
+        except (ValueError, OSError, KeyError, RuntimeError) as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
         print(json.dumps(result, indent=2))

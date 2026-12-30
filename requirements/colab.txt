@@ -1,0 +1,9 @@
+# Colab and Kaggle already provide torch with CUDA: do not reinstall it. Pinned like requirements/ml.txt otherwise.
+transformers==4.51.3
+peft==0.15.2
+accelerate==1.6.0
+datasets==3.5.0
+psutil>=7.0.0
+gguf
+sentencepiece
+protobuf

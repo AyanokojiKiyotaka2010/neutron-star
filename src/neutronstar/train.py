@@ -52,7 +52,7 @@ def _save(path: Path, payload):
 
 
 def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Path, identity,
-        resume=False, stop_after=None):
+        resume=False, stop_after=None, loss_fn=None):
     """Train `model`. Returns a record of what actually happened."""
     import torch
 
@@ -114,7 +114,10 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
         for micro in range(accumulation):
             batch = [train_set[i] for i in order.batch(step * accumulation + micro)]
             with torch.autocast("cuda", dtype=dtype, enabled=cuda):
-                loss = model(**_tensors(batch, pad_id, device)).loss
+                if loss_fn:
+                    loss = loss_fn(model, batch, device, pad_id)
+                else:
+                    loss = model(**_tensors(batch, pad_id, device)).loss
             if not torch.isfinite(loss):
                 raise ValueError(f"loss became {loss.item()} at step {step}; lower the learning rate")
             scaler.scale(loss / accumulation).backward()
@@ -129,6 +132,8 @@ def fit(model, tokenizer, train_set, val_set, settings, seed, device, folder: Pa
         if step % settings["eval_every"] == 0 or step % settings["save_every"] == 0 or step == end:
             row = {"step": step, "train_loss": round(sum(losses) / len(losses), 4), "lr": rate}
             losses = []
+            if hasattr(loss_fn, "pop_stats"):
+                row.update(loss_fn.pop_stats())
             if val_set and (step % settings["eval_every"] == 0 or step == end):
                 row["val_loss"] = validation_loss(model, val_set, pad_id, device, settings["batch_size"])
             row["seconds"] = round(seconds_before + time.time() - started, 1)
@@ -193,7 +198,8 @@ def overfit_check(model, tokenizer, qa_set, device, steps=60, rate=1e-4):
 
 
 def run(root: Path, config, dataset, label, method=None, base=None, resume=False,
-        stop_after=None, overfit=False):
+        stop_after=None, overfit=False, extra_questions=None, builder=None, loss_fn=None,
+        extra_identity=None):
     try:
         import torch
         import transformers
@@ -217,14 +223,18 @@ def run(root: Path, config, dataset, label, method=None, base=None, resume=False
         qa = [e for q in records["train"][:8] if (e := ex.qa_example(tokenizer, template, q, settings["max_length"]))]
         return overfit_check(model, tokenizer, qa, device)
 
-    train_set, counts = ex.build_examples(tokenizer, template, records["documents"], records["train"],
-                                          settings["max_length"], settings["qa_repeat"])
+    questions = records["train"] + (extra_questions or [])
+    if builder:
+        train_set, counts = builder(tokenizer, template, records, questions, settings)
+    else:
+        train_set, counts = ex.build_examples(tokenizer, template, records["documents"], questions,
+                                              settings["max_length"], settings["qa_repeat"])
     val_set = [e for q in records["dev"][:200] if (e := ex.qa_example(tokenizer, template, q, settings["max_length"]))]
     identity = {"base": str(base), "commit": getattr(model.config, "_commit_hash", None),
-                "dataset": dataset, "version": version, "prompt": template}
+                "dataset": dataset, "version": version, "prompt": template, **(extra_identity or {})}
     print(f"{dataset}: {counts}, device={device}", flush=True)
     model, outcome = fit(model, tokenizer, train_set, val_set, settings, config.seed, device,
-                         root / "runs" / label / dataset, identity, resume, stop_after)
+                         root / "runs" / label / dataset, identity, resume, stop_after, loss_fn)
 
     record = {"label": label, **identity, **counts, **outcome, "settings": settings, "seed": config.seed,
               "base_parameters": parameters, "device": device,

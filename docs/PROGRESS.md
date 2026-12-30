@@ -56,4 +56,16 @@ Remaining before Phase 4 is closed:
 - [ ] Pilot on each dataset, read the rejections, then full generation
 - [ ] Human audit of 50 per dataset; record the precision
 
-## Next: Phase 5, knowledge distillation
+## Phase 5: knowledge distillation (2026-12-20): code written, never trained
+
+Built: response-based distillation (teacher questions added to training), optional top-k logit context distillation
+with a same-tokenizer local teacher, separate CE/KD logging, distill command, docs. Feature-based not implemented
+(reason in docs/distillation.md). Pure-Python parts tested; the KD maths and training run only in torch tests that
+have not been executed yet.
+
+Remaining before Phase 5 is closed:
+- [ ] torch tests pass on the laptop (they check the loss against a hand calculation)
+- [ ] Train dist-resp, optionally dist-kd, for FictionalQA; then RepLiQA and Genesis
+- [ ] Evaluate against base and fine-tuned on identical questions; report negative results too
+
+## Next: Phase 6, compression and benchmarking
